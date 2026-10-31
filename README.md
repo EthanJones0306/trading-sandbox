@@ -83,6 +83,38 @@ Rejections reach `on_reject` and are listed in the results.
 
 To use your agent from the CLI, add it to `REGISTRY` in `sandbox/agents/__init__.py`.
 
+## Claude agent
+
+`llm` is an agent that asks Claude (default `claude-opus-5-5`) for target portfolio weights, once a day by default:
+
+```bash
+.venv/bin/pip install -e ".[llm]"
+export ANTHROPIC_API_KEY=...   # or `ant auth login`
+.venv/bin/python -m sandbox run --symbols BTCUSDT ETHUSDT SOLUSDT --interval 1h --start 2026-07-01 --end 2026-10-31 \
+    --agents buy_and_hold sma_crossover llm --out results/claude-jul-oct-2026.json
+```
+
+- **How it works.** Every `decide_every` bars Claude gets each asset's recent returns, volatility, trend and the
+  last 14 daily closes, plus the portfolio and its own last three decisions. It replies with a JSON-schema answer:
+  a weight per asset and a one-or-two-sentence rationale. Code turns the weights into spot orders, skipping changes
+  under 2% of portfolio value and keeping 1% in cash.
+- **No memorized history.** By default assets are renamed ASSET_A/B/C…, prices are indexed to 100 and dates are
+  hidden. Also test on data after the model's training cutoff (Claude Opus 5.5: June 2026), as in the example above.
+- **Cost.** One call per decision. The example above makes 115 calls. `max_calls` (default 200) caps the decisions per
+  run, whether they come from the API or the cache. After the cap, the agent holds its positions. Every reply is cached
+  in `data/llm_cache/` by a hash of the exact request, so re-running the same backtest is free and gives identical
+  results (unless a call failed the first time, in which case that decision is retried). Token usage and estimated
+  cost are printed after the run and saved under `extra` in the results file. The estimate uses the requested model's
+  prices, even when a fallback model answered.
+- **Sizing.** Orders are sized from the decision bar's close and fill at the next open. Crypto trades 24/7, so the two
+  are almost identical. On data with overnight gaps, a jump of more than about 1% can get the last buy rejected.
+- **Failures.** A refusal or an unusable reply means "hold" for that decision. A missing key, auth error or bad
+  request stops the agent for the rest of the run (it holds its positions). Transient errors are retried at the next
+  decision. Server-side fallbacks (`fallbacks: "default"`) are on, so a declined request is retried on another model.
+
+Options: `llm:decide_every=24,max_calls=200,warmup_days=7,rebalance_threshold=0.02,anonymize=1`, plus
+`--llm-model`, `--llm-effort` (default `medium`) and `--llm-cache` (`none` disables the cache).
+
 ## Caveats
 
 - **LLM agents and history:** language models already know roughly how BTC and ETH moved during their

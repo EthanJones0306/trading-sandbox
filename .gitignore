@@ -6,3 +6,4 @@ data/*.db
 results/*
 !results/.gitkeep
 *.egg-info/
+data/llm_cache/

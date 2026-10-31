@@ -74,6 +74,7 @@ class AgentResult:
     fills: list[Fill]
     rejections: list[Rejection]
     errors: list[str] = field(default_factory=list)
+    extra: dict = field(default_factory=dict)  # from Agent.summary()
 
 
 @dataclass
@@ -111,6 +112,7 @@ class BacktestResult:
                         for x in r.rejections
                     ],
                     "errors": r.errors,
+                    "extra": r.extra,
                 }
                 for r in self.leaderboard()
             ],
@@ -184,6 +186,7 @@ def run_backtest(
             fills=list(accounts[k].fills),
             rejections=list(accounts[k].rejections),
             errors=errors[k],
+            extra=_call(agent.summary, errors[k], "summary") or {},
         )
         for k, agent in enumerate(agents)
     ]

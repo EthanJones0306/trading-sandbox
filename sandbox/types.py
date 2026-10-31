@@ -182,3 +182,7 @@ class Agent(ABC):
 
     def on_reject(self, rejection: Rejection) -> None:
         pass
+
+    def summary(self) -> dict:
+        """Extra JSON-friendly details for the results file (e.g. LLM usage). Optional."""
+        return {}
