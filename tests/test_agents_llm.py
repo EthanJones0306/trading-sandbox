@@ -309,7 +309,8 @@ def test_rebalance_sells_first_skips_small_changes_and_exits_to_zero():
     orders = rebalance_orders(pv, prices, {"A": 0.2, "B": 0.4, "C": 0.0}, threshold=0.02)
     # A: 50% -> ~20% sell; B: 40% -> 39.6% skipped (under 2%); C: dust sold out
     assert [(o.symbol, o.side) for o in orders] == [("A", Side.SELL), ("C", Side.SELL)]
-    assert orders[0].quantity == pytest.approx((5_000 - 0.2 * 10_000.1 * 0.99) / 100, rel=1e-9)
+    # targets total 0.6, well under the 99% cap, so the 20% target is used as given
+    assert orders[0].quantity == pytest.approx((5_000 - 0.2 * 10_000.1) / 100, rel=1e-9)
     assert orders[1].quantity == 0.001
 
 

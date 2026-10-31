@@ -25,7 +25,9 @@ from pathlib import Path
 from statistics import fmean, pstdev
 from typing import Any, Mapping, Sequence
 
-from sandbox.types import Agent, Candle, MarketOrder, MarketSnapshot, Order, PortfolioView, Side
+from sandbox.portfolio.base import Context, build_overlays, clean_weights
+from sandbox.portfolio.rebalance import CASH_RESERVE, rebalance_orders  # noqa: F401 (re-exported)
+from sandbox.types import Agent, Candle, MarketSnapshot, Order, PortfolioView
 
 DEFAULT_MODEL = "claude-opus-5-5"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -37,7 +39,6 @@ PRICES_PER_MTOK = {
     "claude-haiku-5-5": (0.10, 0.50),
 }
 DAY_MS = 86_400_000
-CASH_RESERVE = 0.01  # keep 1% of portfolio value in cash for costs and price gaps
 # Errors that will repeat on every call (bad request, auth, permission, unknown model).
 PERSISTENT_STATUS = {400, 401, 403, 404}
 
@@ -68,6 +69,13 @@ class LLMAgent(Agent):
         cache_dir: str | os.PathLike | None = "data/llm_cache",
         use_fallbacks: bool = True,
         max_tokens: int = 16_000,
+        max_weight: float | None = None,
+        target_vol: float | None = None,
+        vol_lookback_days: float = 30,
+        risk_parity: bool = False,
+        risk_lookback_days: float = 30,
+        max_drawdown: float | None = None,
+        cooldown_days: float = 7,
         client: Any = None,
         name: str | None = None,
     ):
@@ -87,7 +95,10 @@ class LLMAgent(Agent):
             for label, value, default in (
                 ("effort", effort, "medium"), ("warmup_days", warmup_days, 7.0),
                 ("rebalance_threshold", rebalance_threshold, 0.02), ("anonymize", int(anonymize), 1),
-                ("max_calls", max_calls, 200),
+                ("max_calls", max_calls, 200), ("max_weight", max_weight, None),
+                ("target_vol", target_vol, None), ("vol_lookback_days", vol_lookback_days, 30),
+                ("risk_parity", int(bool(risk_parity)), 0), ("risk_lookback_days", risk_lookback_days, 30),
+                ("max_drawdown", max_drawdown, None), ("cooldown_days", cooldown_days, 7),
             ):
                 if value != default:
                     parts.append(f"{label}={value:g}" if isinstance(value, float) else f"{label}={value}")
@@ -104,6 +115,18 @@ class LLMAgent(Agent):
         self.cache = ResponseCache(cache_dir)
         self.use_fallbacks = use_fallbacks
         self.max_tokens = max_tokens
+        self.risk_limits = {
+            k: v for k, v in (("max_weight", max_weight), ("target_vol", target_vol),
+                              ("risk_parity", bool(risk_parity)), ("max_drawdown", max_drawdown),
+                              ("cooldown_days", cooldown_days if max_drawdown is not None else None))
+            if v
+        }
+        # The same overlays every weight strategy uses, applied after Claude's weights.
+        self.overlays = build_overlays(
+            target_vol=target_vol, vol_lookback_days=vol_lookback_days,
+            risk_parity=bool(risk_parity), risk_lookback_days=risk_lookback_days,
+            max_weight=max_weight, max_drawdown=max_drawdown, cooldown_days=cooldown_days,
+        )
         self._client = client
         self._reset()
 
@@ -126,14 +149,23 @@ class LLMAgent(Agent):
             self._start_time = market.time
             self._base_prices = {s: market.price(s) for s in market.symbols}
             self._base_equity = portfolio.equity
+        self._bar_index += 1
+        ctx = self._context(market, portfolio)
+        if ctx is not None:
+            for overlay in self.overlays:  # e.g. a drawdown breaker; checked every bar
+                forced = overlay.force(ctx)
+                if forced is not None:
+                    prices = {s: market.price(s) for s in market.symbols}
+                    weights = clean_weights(forced, market.symbols)
+                    return rebalance_orders(portfolio, prices, weights, threshold=0.0, cost_rate=self.cost_rate)
         self._bars_since_decision += 1
         if (market.time - self._start_time) / DAY_MS < self.warmup_days:
             return []
         if self._attempts and self._bars_since_decision < self.decide_every:
             return []
-        recent = market.history(market.symbols[0], 2)
-        if len(recent) < 2:
+        if ctx is None:
             return []
+        recent = market.history(market.symbols[0], 2)
 
         # The cap counts decisions whether answered from the cache or the API, so a
         # re-run with the same cache replays exactly the same decisions for free.
@@ -165,11 +197,22 @@ class LLMAgent(Agent):
             "source": reply["source"],
             "served_by": reply.get("model"),
         })
+        targets = clean_weights(by_symbol, market.symbols)
+        for overlay in self.overlays:
+            targets = clean_weights(overlay.apply(dict(targets), ctx), market.symbols)
+        if self.overlays:
+            self._decisions[-1]["after_risk_limits"] = targets
         prices = {s: market.price(s) for s in market.symbols}
         return rebalance_orders(
-            portfolio, prices, by_symbol,
+            portfolio, prices, targets,
             threshold=self.rebalance_threshold, cost_rate=self.cost_rate,
         )
+
+    def _context(self, market: MarketSnapshot, portfolio: PortfolioView) -> Context | None:
+        recent = market.history(market.symbols[0], 2)
+        if len(recent) < 2:
+            return None
+        return Context(market, portfolio, DAY_MS / (recent[-1].open_time - recent[-2].open_time), self._bar_index)
 
     def summary(self) -> dict:
         prices = PRICES_PER_MTOK.get(self.model)
@@ -195,6 +238,9 @@ class LLMAgent(Agent):
     # --- internals ----------------------------------------------------------
 
     def _reset(self) -> None:
+        for overlay in self.overlays:
+            overlay.reset()
+        self._bar_index = -1
         self._aliases: dict[str, str] = {}
         self._start_time: int | None = None
         self._base_prices: dict[str, float] = {}
@@ -281,6 +327,8 @@ class LLMAgent(Agent):
             lines.append(f"Current time: {datetime.fromtimestamp(market.time / 1000, tz=timezone.utc):%Y-%m-%d %H:%M} UTC.")
         else:
             lines.append("Prices are indexed: each asset was 100 when this backtest started.")
+        if self.risk_limits:
+            lines.append(f"Risk limits applied to your weights before trading: {_describe_limits(self.risk_limits)}.")
         lines += [
             "",
             "Market (returns and distances in %; volatility is daily):",
@@ -459,57 +507,6 @@ def parse_decision(text: str, assets: Sequence[str]) -> tuple[dict[str, float] |
     return weights, rationale, issues
 
 
-def rebalance_orders(
-    portfolio: PortfolioView,
-    prices: Mapping[str, float],
-    targets: Mapping[str, float],
-    *,
-    threshold: float = 0.02,
-    cost_rate: float = 0.0015,
-    reserve: float = CASH_RESERVE,
-) -> list[Order]:
-    """Spot orders that move the portfolio toward target weights. Sells come first.
-
-    Trades smaller than `threshold` of portfolio value are skipped, except selling out
-    of an asset whose target is 0. Buys are scaled down to fit the cash available after
-    sells, net of costs, with `reserve` of headroom for the next open being higher.
-    """
-    equity = portfolio.equity
-    if equity <= 0:
-        return []
-    investable = equity * (1 - reserve)
-    sells: list[Order] = []
-    wanted: list[tuple[str, float]] = []
-    freed = 0.0
-    for symbol, weight in targets.items():
-        price = prices[symbol]
-        held = portfolio.holdings.get(symbol)
-        quantity = held.quantity if held else 0.0
-        current = quantity * price
-        diff = weight * investable - current
-        if weight <= 0 and quantity > 0:
-            sells.append(MarketOrder(symbol, Side.SELL, quantity))
-            freed += current
-        elif abs(diff) < threshold * equity:
-            continue
-        elif diff < 0:
-            sell_qty = min(quantity, -diff / price)
-            sells.append(MarketOrder(symbol, Side.SELL, sell_qty))
-            freed += sell_qty * price
-        else:
-            wanted.append((symbol, diff))
-
-    budget = max(0.0, (portfolio.cash + freed * (1 - cost_rate)) * (1 - reserve))
-    need = sum(amount for _, amount in wanted)
-    scale = min(1.0, budget / need) if need > 0 else 0.0
-    buys: list[Order] = []
-    for symbol, amount in wanted:
-        quantity = amount * scale / (prices[symbol] * (1 + cost_rate))
-        if quantity * prices[symbol] > 1e-6:
-            buys.append(MarketOrder(symbol, Side.BUY, quantity))
-    return sells + buys
-
-
 class ResponseCache:
     """Claude replies on disk, one JSON file per request hash. cache_dir=None disables it."""
 
@@ -548,6 +545,20 @@ class ResponseCache:
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
+
+
+def _describe_limits(limits: Mapping[str, Any]) -> str:
+    parts = []
+    if "risk_parity" in limits:
+        parts.append("weights are reshaped so each held asset contributes equal risk")
+    if "target_vol" in limits:
+        parts.append(f"total exposure is scaled toward {limits['target_vol'] * 100:g}% yearly volatility")
+    if "max_weight" in limits:
+        parts.append(f"no asset above {limits['max_weight'] * 100:g}%")
+    if "max_drawdown" in limits:
+        parts.append(f"after a {limits['max_drawdown'] * 100:g}% drawdown the portfolio goes to cash "
+                     f"for {_plural(limits['cooldown_days'], 'day')}")
+    return "; ".join(parts)
 
 
 def _plural(n: float, unit: str) -> str:

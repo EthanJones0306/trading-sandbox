@@ -13,6 +13,7 @@ from typing import Sequence
 from . import data
 from .agents import REGISTRY, make_agent
 from .agents.llm import DEFAULT_MODEL, LLMAgent
+from .portfolio import WeightStrategy
 from .replay import BacktestResult, run_backtest
 from .types import Agent, CostModel
 
@@ -84,6 +85,13 @@ LLM_PARAMS = {
     "warmup_days": lambda v: _finite(float(v)),
     "rebalance_threshold": lambda v: _finite(float(v)),
     "anonymize": lambda v: {"1": True, "0": False, "true": True, "false": False}[v.lower()],
+    "max_weight": lambda v: _finite(float(v)),
+    "target_vol": lambda v: _finite(float(v)),
+    "vol_lookback_days": lambda v: _finite(float(v)),
+    "risk_parity": lambda v: {"1": True, "0": False, "true": True, "false": False}[v.lower()],
+    "risk_lookback_days": lambda v: _finite(float(v)),
+    "max_drawdown": lambda v: _finite(float(v)),
+    "cooldown_days": lambda v: _finite(float(v)),
 }
 
 
@@ -97,7 +105,10 @@ def build_agent(spec: str, args) -> Agent:
     """A built-in agent from its spec, or a Claude agent for specs starting with 'llm'."""
     key, _, params = spec.strip().partition(":")
     if key.strip() != "llm":
-        return make_agent(spec)
+        agent = make_agent(spec)
+        if isinstance(agent, WeightStrategy):  # size orders for the run's actual costs
+            agent.cost_rate = (args.fee_bps + args.slippage_bps) / 10_000
+        return agent
     kwargs = {}
     for item in filter(None, (p.strip() for p in params.split(","))):
         name, sep, value = (x.strip() for x in item.partition("="))

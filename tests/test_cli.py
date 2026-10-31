@@ -1,5 +1,6 @@
 import json
 
+from sandbox.agents import REGISTRY
 from sandbox.cli import main
 from sandbox.data import CandleStore, generate_gbm, parse_date
 
@@ -10,7 +11,7 @@ def test_demo_runs_and_writes_json(tmp_path, capsys):
     printed = capsys.readouterr().out
     assert "benchmark" in printed and "BuyAndHold" in printed
     result = json.loads(out.read_text())
-    assert result["n_bars"] == 300 and len(result["agents"]) == 4
+    assert result["n_bars"] == 300 and len(result["agents"]) == len(REGISTRY)
 
 
 def test_run_reads_from_store(tmp_path, capsys):

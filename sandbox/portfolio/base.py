@@ -1,0 +1,218 @@
+"""Weight-based strategies: signal -> target weights -> risk overlays -> rebalance rules -> orders.
+
+A strategy only says what it wants to hold (`target_weights`). The shared pipeline
+here applies risk overlays, decides whether a trade is due, and turns weights into
+orders. Every weight-based agent, including the Claude agent, uses the same steps.
+"""
+from __future__ import annotations
+
+import math
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import Mapping, Sequence
+
+from sandbox.portfolio.policy import DAY_MS, RebalancePolicy
+from sandbox.portfolio.rebalance import rebalance_orders
+from sandbox.types import Agent, MarketSnapshot, Order, PortfolioView
+
+
+@dataclass(frozen=True)
+class Context:
+    """Everything a strategy or overlay may look at for one bar. Only closed bars."""
+    market: MarketSnapshot
+    portfolio: PortfolioView
+    bars_per_day: float
+    bar_index: int  # position of this bar in the run (0 = first bar); decisions start at bar 1
+
+    def current_weights(self) -> dict[str, float]:
+        """Share of portfolio value held in each symbol right now (0 for none)."""
+        equity = self.portfolio.equity
+        weights = {s: 0.0 for s in self.market.symbols}
+        if equity > 0:
+            for s, h in self.portfolio.holdings.items():
+                if s in weights:
+                    weights[s] = h.quantity * self.market.price(s) / equity
+        return weights
+
+
+class RiskOverlay(ABC):
+    """Reshapes or overrides target weights. Overlays run in order after the strategy.
+
+    * `apply` runs whenever the strategy produces new targets.
+    * `force` runs on EVERY bar before anything else; returning weights makes the
+      agent trade to them immediately (e.g. a drawdown breaker going to cash).
+    """
+
+    def reset(self) -> None:
+        pass
+
+    def force(self, ctx: Context) -> Mapping[str, float] | None:
+        return None
+
+    def apply(self, weights: dict[str, float], ctx: Context) -> dict[str, float]:
+        return weights
+
+    def summary(self) -> dict:
+        return {}
+
+
+def clean_weights(weights: Mapping[str, float], symbols: Sequence[str]) -> dict[str, float]:
+    """Validate weights and return one per symbol (missing = 0). A total above 1 is scaled to 1.
+
+    Raises ValueError for unknown symbols, negative or non-finite weights: those are bugs
+    in the strategy, and the runner records them as agent errors.
+    """
+    out = {s: 0.0 for s in symbols}
+    for s, w in weights.items():
+        if s not in out:
+            raise ValueError(f"weight for unknown symbol {s!r}")
+        w = float(w)
+        if not math.isfinite(w) or w < 0:
+            raise ValueError(f"weight for {s} must be a finite number >= 0, got {w!r}")
+        out[s] = w
+    total = sum(out.values())
+    if total > 1 + 1e-9:
+        out = {s: w / total for s, w in out.items()}
+    return out
+
+
+class WeightStrategy(Agent):
+    """Base class: subclasses implement `target_weights`; this class does the rest.
+
+    Risk settings (all optional, all off by default):
+      target_vol / vol_lookback_days   scale exposure to a yearly volatility target
+      risk_parity / risk_lookback_days give each held asset an equal share of risk
+      max_weight                       cap any single asset's weight
+      max_drawdown / cooldown_days     go to cash after a drawdown, wait, then re-engage
+    Rebalance rules:
+      rebalance_every                  re-evaluate targets every N bars
+      min_trade                        skip per-asset changes smaller than this share of value
+      max_turnover                     yearly turnover budget (multiple of portfolio value)
+    """
+
+    def __init__(
+        self,
+        *,
+        rebalance_every: int = 24,
+        min_trade: float = 0.02,
+        max_turnover: float | None = None,
+        target_vol: float | None = None,
+        vol_lookback_days: float = 30,
+        risk_parity: bool = False,
+        risk_lookback_days: float = 30,
+        max_weight: float | None = None,
+        max_drawdown: float | None = None,
+        cooldown_days: float = 7,
+        overlays: Sequence[RiskOverlay] = (),
+        cost_rate: float = 0.0015,
+        name: str | None = None,
+    ):
+        super().__init__(name)
+        if not (math.isfinite(min_trade) and 0 <= min_trade < 1):
+            raise ValueError("min_trade must be in [0, 1)")
+        if not (math.isfinite(cost_rate) and 0 <= cost_rate < 1):
+            raise ValueError("cost_rate must be in [0, 1)")
+        self.min_trade = min_trade
+        self.cost_rate = cost_rate
+        self.policy = RebalancePolicy(rebalance_every, max_turnover)
+        self.overlays: list[RiskOverlay] = build_overlays(
+            target_vol=target_vol, vol_lookback_days=vol_lookback_days,
+            risk_parity=risk_parity, risk_lookback_days=risk_lookback_days,
+            max_weight=max_weight, max_drawdown=max_drawdown, cooldown_days=cooldown_days,
+        ) + list(overlays)
+        self._bar_index = -1
+        self._had_context = False
+        self.last_targets: dict[str, float] | None = None
+
+    @abstractmethod
+    def target_weights(self, ctx: Context) -> Mapping[str, float] | None:
+        """What to hold, as a share of portfolio value per symbol (the rest is cash).
+
+        Return None to keep the current positions (e.g. not enough history yet).
+        Use only `ctx` (closed bars). Symbols left out get weight 0.
+        """
+
+    def reset(self) -> None:
+        """Clear subclass state at the start of a run. Override if you keep state."""
+
+    # --- Agent interface ----------------------------------------------------
+
+    def on_start(self, symbols: Sequence[str]) -> None:
+        self._bar_index = -1
+        self._had_context = False
+        self.last_targets = None
+        self.policy.reset()
+        for overlay in self.overlays:
+            overlay.reset()
+        self.reset()
+
+    def decide(self, market: MarketSnapshot, portfolio: PortfolioView) -> list[Order]:
+        self._bar_index += 1
+        recent = market.history(market.symbols[0], 2)
+        if len(recent) < 2:  # bar spacing is unknown until there are two bars
+            return []
+        # Bar 0 can never decide, so the first bar that can (bar 1) is due as well.
+        first_chance = not self._had_context
+        self._had_context = True
+        ctx = Context(market, portfolio, DAY_MS / (recent[-1].open_time - recent[-2].open_time), self._bar_index)
+        prices = {s: market.price(s) for s in market.symbols}
+
+        for overlay in self.overlays:
+            forced = overlay.force(ctx)
+            if forced is not None:
+                weights = clean_weights(forced, market.symbols)
+                orders = rebalance_orders(portfolio, prices, weights, threshold=0.0, cost_rate=self.cost_rate)
+                self.policy.record(orders, prices, ctx)  # never blocked, but counted in the budget
+                return orders
+
+        if not (first_chance or self.policy.due(ctx)):
+            return []
+        raw = self.target_weights(ctx)
+        if raw is None:
+            return []
+        weights = clean_weights(raw, market.symbols)
+        for overlay in self.overlays:
+            weights = clean_weights(overlay.apply(dict(weights), ctx), market.symbols)
+        self.last_targets = weights
+
+        orders = rebalance_orders(portfolio, prices, weights, threshold=self.min_trade, cost_rate=self.cost_rate)
+        if not orders or not self.policy.allow(orders, prices, ctx):
+            return []
+        return orders
+
+    def summary(self) -> dict:
+        return {
+            "policy": self.policy.summary(),
+            "overlays": [{"type": type(o).__name__, **o.summary()} for o in self.overlays],
+        }
+
+
+def build_overlays(
+    *,
+    target_vol: float | None = None,
+    vol_lookback_days: float = 30,
+    risk_parity: bool = False,
+    risk_lookback_days: float = 30,
+    max_weight: float | None = None,
+    max_drawdown: float | None = None,
+    cooldown_days: float = 7,
+) -> list[RiskOverlay]:
+    """Standard overlays in a fixed order: breaker, risk parity, vol target, position cap.
+
+    The breaker only acts through `force`. Risk parity reshapes weights, the vol target
+    then scales the total, and the cap is applied last as a hard per-asset limit.
+    """
+    overlays: list[RiskOverlay] = []
+    if max_drawdown is None and not risk_parity and target_vol is None and max_weight is None:
+        return overlays
+    from sandbox.portfolio import risk  # imported here: risk builds on this module
+
+    if max_drawdown is not None:
+        overlays.append(risk.DrawdownBreaker(max_drawdown, cooldown_days))
+    if risk_parity:
+        overlays.append(risk.RiskParity(risk_lookback_days))
+    if target_vol is not None:
+        overlays.append(risk.VolTarget(target_vol, vol_lookback_days))
+    if max_weight is not None:
+        overlays.append(risk.PositionCap(max_weight))
+    return overlays
