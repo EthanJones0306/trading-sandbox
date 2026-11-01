@@ -28,6 +28,8 @@ from .caller import EFFORTS
 TRANSIENT_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
 RETRY_AFTER_CAP = 60.0  # longer waits mean a quota is used up for the day: stop instead
 MAX_FAILED_DECISIONS = 3  # consecutive failed calls before giving up for the run
+# Rate-limit bodies that mean a quota is exhausted (vs a brief burst limit).
+_QUOTA = re.compile(r"exceeded your current quota|RESOURCE_EXHAUSTED|quota exceeded|daily limit", re.IGNORECASE)
 _FENCED = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNORECASE)
 
 
@@ -53,7 +55,8 @@ PROVIDERS: dict[str, Provider] = {
     "gemini": Provider(
         "gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "GEMINI_API_KEY", "gemini-3.8-flash",
         efforts=_LOW_MED_HIGH,
-        note="free tier on Flash models; limits shown in Google AI Studio",
+        timeout=600.0,  # measured: free-tier replies to a ~3k-token prompt take 2-4 minutes
+        note="free tier on Flash models; limits shown in Google AI Studio; replies can take minutes",
     ),
     "mistral": Provider(
         "mistral", "https://api.mistral.ai/v1", "MISTRAL_API_KEY", "mistral-medium-latest",
@@ -261,12 +264,17 @@ class OpenAICompatibleCaller:
                     return response.json()
                 except ValueError:
                     raise ProviderError(f"{self.provider} returned a reply that is not JSON") from None
-            detail = self._scrub((response.text or "")[:300])
+            detail = " ".join(self._scrub((response.text or "")[:300]).split())  # one line
             wait = _retry_after(response, attempt)
             if status in TRANSIENT_STATUS and wait is None:  # Retry-After over the cap: quota used up
                 self.api_calls += 1
                 self.disabled = (f"{self.provider} rate limit asks to wait more than {RETRY_AFTER_CAP:g}s "
                                  f"(quota likely used up for now): {detail}")
+                raise ProviderError(self.disabled, status)
+            if status == 429 and _QUOTA.search(detail):  # e.g. Gemini's daily free quota: retrying won't help
+                self.api_calls += 1
+                self.disabled = (f"{self.provider} quota used up (free tiers usually reset daily; re-run later "
+                                 f"to continue from the cache): {detail}")
                 raise ProviderError(self.disabled, status)
             if status in TRANSIENT_STATUS and attempt < self.max_retries:
                 self._sleep(wait)

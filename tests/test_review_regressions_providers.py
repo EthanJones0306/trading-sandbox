@@ -172,3 +172,22 @@ def test_read_timeouts_are_not_retried():
     with pytest.raises(RuntimeError, match="no reply within"):
         c.ask("s", "p", SCHEMA)
     assert len(session.calls) == 1 and sleeps == [] and c.disabled is None
+
+
+# Live run, Gemini free tier: a 429 saying the quota is used up stops at once instead of retrying.
+def test_quota_exhausted_429_stops_without_retrying():
+    body = '[{"error": {"code": 429, "message": "You exceeded your current quota, please check your plan",\n "status": "RESOURCE_EXHAUSTED"}}]'
+    c, session, sleeps = caller("gemini", responder=lambda n, b: FakeResponse(429, text=body))
+    with pytest.raises(RuntimeError, match="quota used up"):
+        c.ask("s", "p", SCHEMA)
+    assert len(session.calls) == 1 and sleeps == [] and "\n" not in c.disabled
+
+
+def test_burst_rate_limit_is_still_retried():
+    c, session, sleeps = caller("gemini", responder=lambda n, b: FakeResponse(429, text="slow down") if n == 1 else completion())
+    assert c.ask("s", "p", SCHEMA) is not None and len(session.calls) == 2
+
+
+def test_gemini_timeout_allows_slow_free_tier_replies():
+    from sandbox.llm import PROVIDERS
+    assert PROVIDERS["gemini"].timeout >= 600
