@@ -157,8 +157,51 @@ gets. The details are in [docs/swarm-design.md](docs/swarm-design.md).
     previous shares.
 - **One combined book.** The holdings are the share-weighted mix of what the specialists want, run through the
   usual risk settings in one account, so opposing trades net out.
-- **Spec options:** `allocator`, `allocate_every_days`, `max_specialist`, `top_k` (momentum), `max_calls` (claude),
-  plus every risk setting above. The Claude allocator uses `--llm-model`, `--llm-effort` and `--llm-cache`.
+- **Spec options:** `allocator` (`equal`, `momentum`, or `llm`, also accepted as `claude`), `allocate_every_days`,
+  `max_specialist`, `top_k` (momentum), `max_calls` (llm), plus every risk setting above. The LLM allocator uses the
+  same `--llm-*` flags as the `llm` agent (see below).
+
+## LLM providers
+
+The `llm` agent and the swarm's `llm` allocator use Claude by default. They can also use free OpenAI-compatible
+APIs, with the same prompts, schema, cache, call budget and error handling:
+
+| `--llm-provider` | Key (environment variable) | Default `--llm-model` | Notes |
+|---|---|---|---|
+| `anthropic` (default) | `ANTHROPIC_API_KEY` | `claude-opus-5-5` | Needs `pip install -e ".[llm]"` |
+| `gemini` | `GEMINI_API_KEY` | `gemini-3.8-flash` | Free tier on Flash models; limits are shown in Google AI Studio |
+| `mistral` | `MISTRAL_API_KEY` | `mistral-medium-latest` | Free tier; check model names in the Mistral console |
+| `groq` | `GROQ_API_KEY` | `openai/gpt-oss-120b` | About 200k tokens a day free: fine for a weekly allocator, too tight for the daily agent |
+| `openrouter` | `OPENROUTER_API_KEY` | (none, so pass `--llm-model`) | Pick a model that supports structured outputs |
+| `ollama` | (none, runs locally) | `gpt-oss:20b` | Install Ollama, then `ollama pull gpt-oss:20b` |
+
+```bash
+export GEMINI_API_KEY=...
+.venv/bin/python -m sandbox run --symbols BTCUSDT ETHUSDT SOLUSDT --start 2026-07-01 --end 2026-10-31 \
+    --agents dual_momentum "swarm:allocator=momentum" "swarm:allocator=llm" llm \
+    --llm-provider gemini --out results/gemini-jul-oct.json
+```
+
+- **Keys:** read from the environment only, and never written to the cache, results or logs.
+- **Names:** agents are named after the provider, e.g. `Gemini(gemini-3.8-flash,every=24)` or `Swarm(groq)`.
+- **JSON output:** if a model rejects strict JSON schemas, add `--llm-json object`. That asks for plain JSON and puts
+  the schema in the instructions.
+- **Endpoints:** `--llm-base-url` points a provider at a different endpoint, e.g. Ollama on another machine.
+- **Retries:** rate limits (429) and server errors are retried twice, honouring a `Retry-After` of up to a
+  minute. After that, the agent keeps its positions until the next decision.
+- **Stopping:** LLM calls stop for the rest of the run, and the agent or allocator keeps its last positions, after
+  any of these:
+  - a longer `Retry-After`, which usually means a daily free quota is used up
+  - 3 failed calls in a row
+  - a missing or malformed key
+  - any other 4xx error (bad request, auth, out of credits, request too large)
+- **Groq:** the free tier counts requested output tokens against its per-minute limit, so Groq requests are capped
+  at 4,500 output tokens.
+- **Effort:** `--llm-effort` is sent to Claude, Gemini, and gpt-oss models on Groq and Ollama. Other models
+  ignore it.
+- **Cost:** the estimate is only tracked for Claude. Other providers show "unknown", and Ollama shows $0.
+- **Comparisons:** results from different models aren't directly comparable. Each model has its own training
+  cutoff, so keep anonymization on.
 
 ## Claude agent
 

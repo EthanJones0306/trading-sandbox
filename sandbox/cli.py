@@ -13,6 +13,7 @@ from typing import Sequence
 from . import data
 from .agents import REGISTRY, make_agent
 from .agents.llm import DEFAULT_MODEL, LLMAgent
+from .llm import PROVIDERS
 from .portfolio import WeightStrategy
 from .swarm import (
     DEFAULT_SPECIALISTS, ClaudeAllocator, EqualAllocator, MomentumAllocator, Swarm, build_swarm,
@@ -98,13 +99,19 @@ def _run_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--fee-bps", type=float, default=CostModel.fee_bps)
     p.add_argument("--slippage-bps", type=float, default=CostModel.slippage_bps)
     p.add_argument("--out", help="write full results JSON here")
-    llm = p.add_argument_group("Claude agent (agent spec 'llm', e.g. llm:decide_every=24,max_calls=100)")
-    llm.add_argument("--llm-model", default=DEFAULT_MODEL)
+    llm = p.add_argument_group("LLM agent and allocator (agent spec 'llm', e.g. llm:decide_every=24,max_calls=100)")
+    llm.add_argument("--llm-provider", default="anthropic", choices=["anthropic", *PROVIDERS],
+                     help="anthropic (Claude) or a free OpenAI-compatible provider; keys come from env vars")
+    llm.add_argument("--llm-model", default=None,
+                     help=f"model id (default: {DEFAULT_MODEL} for anthropic, else the provider's default)")
+    llm.add_argument("--llm-base-url", default=None, help="override the provider's API base URL")
+    llm.add_argument("--llm-json", default="schema", choices=["schema", "object"],
+                     help="non-Claude providers: strict JSON schema (default) or plain JSON mode")
     llm.add_argument("--llm-effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
     llm.add_argument("--llm-cache", default=DEFAULT_LLM_CACHE,
-                     help=f"directory for cached Claude replies (default {DEFAULT_LLM_CACHE}); 'none' disables")
+                     help=f"directory for cached LLM replies (default {DEFAULT_LLM_CACHE}); 'none' disables")
     swarm = p.add_argument_group(
-        "Swarm (agent spec 'swarm', e.g. swarm:allocator=claude,allocate_every_days=7,max_drawdown=0.2)")
+        "Swarm (agent spec 'swarm', e.g. swarm:allocator=llm,allocate_every_days=7,max_drawdown=0.2)")
     swarm.add_argument("--swarm-specialists", nargs="+", default=None,
                        help=f"specialist agent specs (default: {' '.join(DEFAULT_SPECIALISTS)})")
 
@@ -144,11 +151,19 @@ def build_agent(spec: str, args) -> Agent:
             agent.cost_rate = (args.fee_bps + args.slippage_bps) / 10_000
         return agent
     kwargs = _parse_params(params, LLM_PARAMS, "llm")
-    cache = None if args.llm_cache.lower() == "none" else args.llm_cache
-    return LLMAgent(
-        model=args.llm_model, effort=args.llm_effort, cache_dir=cache,
-        fee_bps=args.fee_bps, slippage_bps=args.slippage_bps, **kwargs,
-    )
+    return LLMAgent(fee_bps=args.fee_bps, slippage_bps=args.slippage_bps, **_llm_options(args), **kwargs)
+
+
+def _llm_options(args) -> dict:
+    """Provider, model and cache settings shared by the llm agent and the LLM allocator."""
+    provider = getattr(args, "llm_provider", "anthropic")
+    options = {
+        "provider": provider, "model": args.llm_model, "effort": args.llm_effort,
+        "cache_dir": None if args.llm_cache.lower() == "none" else args.llm_cache,
+    }
+    if provider != "anthropic":
+        options.update(base_url=getattr(args, "llm_base_url", None), json_mode=getattr(args, "llm_json", "schema"))
+    return options
 
 
 def _parse_params(text: str, allowed: dict, kind: str) -> dict:
@@ -173,7 +188,8 @@ def _int(v: str) -> int:
 
 # Parameters accepted in a "swarm:..." spec. allocator is equal, momentum or claude.
 SWARM_PARAMS = {
-    "allocator": lambda v: {"equal": "equal", "momentum": "momentum", "claude": "claude"}[v.lower()],
+    # "llm" uses --llm-provider; "claude" is the same thing (kept for older specs)
+    "allocator": lambda v: {"equal": "equal", "momentum": "momentum", "claude": "llm", "llm": "llm"}[v.lower()],
     "allocate_every_days": lambda v: _finite(float(v)),
     "max_specialist": lambda v: _finite(float(v)),
     "top_k": _int,          # momentum allocator
@@ -193,15 +209,14 @@ def build_swarm_agent(params: str, args) -> Swarm:
     top_k, max_calls = kwargs.pop("top_k", None), kwargs.pop("max_calls", None)
     if top_k is not None and kind != "momentum":
         raise ValueError("top_k only applies to allocator=momentum")
-    if max_calls is not None and kind != "claude":
-        raise ValueError("max_calls only applies to allocator=claude")
-    if kind == "claude":
-        cache = None if args.llm_cache.lower() == "none" else args.llm_cache
+    if max_calls is not None and kind != "llm":
+        raise ValueError("max_calls only applies to allocator=llm")
+    if kind == "llm":
         allocator = ClaudeAllocator(
-            model=args.llm_model, effort=args.llm_effort, cache_dir=cache,
-            fee_bps=args.fee_bps, slippage_bps=args.slippage_bps,
+            fee_bps=args.fee_bps, slippage_bps=args.slippage_bps, **_llm_options(args),
             **({} if max_calls is None else {"max_calls": max_calls}),
         )
+        kind = allocator.label  # "claude" or the provider, e.g. "gemini"
     elif kind == "momentum":
         allocator = MomentumAllocator(**({} if top_k is None else {"top_k": top_k}))
     else:
@@ -268,7 +283,8 @@ def _backtest(candles, args) -> int:
     for a in agents:
         claude = a if isinstance(a, LLMAgent) else getattr(a, "allocator", None)
         if isinstance(claude, (LLMAgent, ClaudeAllocator)):
-            print(f"{a.name}: at most {claude.max_calls} Claude API calls; cached replies are reused for free.")
+            who = "Claude" if claude.provider == "anthropic" else f"{claude.provider} ({claude.llm.model})"
+            print(f"{a.name}: at most {claude.max_calls} {who} API calls; cached replies are reused for free.")
     cost = CostModel(fee_bps=args.fee_bps, slippage_bps=args.slippage_bps)
     result = run_backtest(
         candles, agents,
@@ -289,7 +305,9 @@ def _backtest(candles, args) -> int:
             "interval": args.interval,
             "agents": list(args.agents),
             "swarm_specialists": getattr(args, "swarm_specialists", None),
-            "llm_model": args.llm_model,
+            "llm_provider": getattr(args, "llm_provider", "anthropic"),
+            "llm_model": args.llm_model or (DEFAULT_MODEL if getattr(args, "llm_provider", "anthropic") == "anthropic"
+                                            else PROVIDERS[args.llm_provider].default_model),
             "llm_effort": args.llm_effort,
         }
         out.write_text(json.dumps(payload, allow_nan=False))

@@ -21,7 +21,11 @@ from datetime import datetime, timezone
 from statistics import fmean, pstdev
 from typing import Any, Mapping, Sequence
 
-from sandbox.llm import DEFAULT_MODEL, EFFORTS, ClaudeCaller, parse_allocations
+from sandbox.llm import DEFAULT_MODEL, EFFORTS, make_caller, parse_allocations, supports_effort  # noqa: F401 (DEFAULT_MODEL re-exported)
+
+# How each provider is named on the leaderboard.
+PROVIDER_LABELS = {"anthropic": "Claude", "gemini": "Gemini", "mistral": "Mistral", "groq": "Groq",
+                   "openrouter": "OpenRouter", "ollama": "Ollama"}
 from sandbox.llm import FALLBACK_BETA, ResponseCache  # noqa: F401 (re-exported)
 from sandbox.portfolio.base import Context, build_overlays, clean_weights
 from sandbox.portfolio.rebalance import CASH_RESERVE, rebalance_orders  # noqa: F401 (re-exported)
@@ -44,7 +48,7 @@ class LLMAgent(Agent):
     def __init__(
         self,
         *,
-        model: str = DEFAULT_MODEL,
+        model: str | None = None,
         effort: str = "medium",
         decide_every: int = 24,
         warmup_days: float = 7.0,
@@ -63,6 +67,9 @@ class LLMAgent(Agent):
         risk_lookback_days: float = 30,
         max_drawdown: float | None = None,
         cooldown_days: float = 7,
+        provider: str = "anthropic",
+        base_url: str | None = None,
+        json_mode: str = "schema",
         client: Any = None,
         name: str | None = None,
     ):
@@ -76,11 +83,17 @@ class LLMAgent(Agent):
             raise ValueError("rebalance_threshold must be in [0, 1)")
         if effort not in EFFORTS:
             raise ValueError(f"unknown effort {effort!r}")
+        extra = {} if provider == "anthropic" else {"base_url": base_url, "json_mode": json_mode}
+        llm = make_caller(provider, model=model, effort=effort, max_tokens=max_tokens,
+                          use_fallbacks=use_fallbacks, cache_dir=cache_dir, client=client, **extra)
         if name is None:
             # Every non-default setting goes in the name, so variants can share a leaderboard.
-            parts = [model.removeprefix("claude-"), f"every={decide_every}"]
+            parts = [llm.model.removeprefix("claude-"), f"every={decide_every}"]
             for label, value, default in (
-                ("effort", effort, "medium"), ("warmup_days", warmup_days, 7.0),
+                # effort only when the provider uses it, so identical requests share a name
+                ("effort", effort if supports_effort(provider, llm.model) else "medium", "medium"),
+                ("json", json_mode, "schema"), ("custom_url", int(base_url is not None), 0),
+                ("warmup_days", warmup_days, 7.0),
                 ("rebalance_threshold", rebalance_threshold, 0.02), ("anonymize", int(anonymize), 1),
                 ("max_calls", max_calls, 200), ("max_weight", max_weight, None),
                 ("target_vol", target_vol, None), ("vol_lookback_days", vol_lookback_days, 30),
@@ -89,7 +102,7 @@ class LLMAgent(Agent):
             ):
                 if value != default:
                     parts.append(f"{label}={value:g}" if isinstance(value, float) else f"{label}={value}")
-            name = f"Claude({','.join(parts)})"
+            name = f"{PROVIDER_LABELS.get(provider, provider)}({','.join(parts)})"
         super().__init__(name)
         self.decide_every = decide_every
         self.warmup_days = warmup_days
@@ -97,8 +110,8 @@ class LLMAgent(Agent):
         self.anonymize = anonymize
         self.max_calls = max_calls
         self.cost_rate = (fee_bps + slippage_bps) / 10_000
-        self.llm = ClaudeCaller(model=model, effort=effort, max_tokens=max_tokens,
-                                use_fallbacks=use_fallbacks, cache_dir=cache_dir, client=client)
+        self.llm = llm
+        self.provider = provider
         self.risk_limits = {
             k: v for k, v in (("max_weight", max_weight), ("target_vol", target_vol),
                               ("risk_parity", bool(risk_parity)), ("max_drawdown", max_drawdown),

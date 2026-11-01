@@ -4,7 +4,13 @@ import { fmtDays, fmtInt, fmtIso, fmtMoney, fmtPct, fmtPeriod } from "../../lib/
 
 export function RunHeader({ run }: { run: RunSummary }) {
   const { cost, run: info } = run;
-  const usesClaude = run.agents.some((a) => a.kind === "llm" || a.extra.allocator?.label === "claude");
+  // Every provider and model that LLM agents or LLM allocators actually used in this run.
+  const llmModels = [...new Set(
+    run.agents
+      .map((a) => (a.kind === "llm" ? a.extra : a.extra.allocator))
+      .filter((x) => typeof x?.api_calls === "number")
+      .map((x) => `${x?.provider ?? "anthropic"} · ${x?.model ?? "default model"}`),
+  )];
   return (
     <div className="page-head">
       <nav className="crumbs" aria-label="Breadcrumb">
@@ -42,10 +48,10 @@ export function RunHeader({ run }: { run: RunSummary }) {
           <dt>Created</dt>
           <dd>{info ? `${fmtIso(info.created_at)} UTC` : `${fmtIso(run.modified)} UTC (file date)`}</dd>
         </div>
-        {usesClaude && info?.llm_model && (
+        {llmModels.length > 0 && (
           <div>
-            <dt>Claude</dt>
-            <dd>{info.llm_model}{info.llm_effort ? ` · ${info.llm_effort} effort` : ""}</dd>
+            <dt>LLM</dt>
+            <dd>{llmModels.join(", ")}{info?.llm_effort ? ` · ${info.llm_effort} effort` : ""}</dd>
           </div>
         )}
       </dl>

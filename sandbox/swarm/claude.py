@@ -14,7 +14,7 @@ import string
 from typing import Any, Mapping, Sequence
 
 from sandbox.agents.llm import asset_features, daily_closes
-from sandbox.llm import DEFAULT_MODEL, ClaudeCaller, parse_allocations
+from sandbox.llm import DEFAULT_MODEL, PROVIDERS, make_caller, parse_allocations
 from sandbox.portfolio.base import Context
 from sandbox.swarm.allocators import Allocator
 from sandbox.swarm.shadow import SpecialistReport
@@ -29,14 +29,13 @@ Judge only from the data given. Asset names and price levels are anonymized; do 
 
 
 class ClaudeAllocator(Allocator):
-    """Asks Claude for a share of capital per specialist at each of the swarm's allocation points."""
-
-    label = "claude"
+    """Asks an LLM (Claude by default, or any provider in sandbox.llm.PROVIDERS) for a share of
+    capital per specialist at each of the swarm's allocation points."""
 
     def __init__(
         self,
         *,
-        model: str = DEFAULT_MODEL,
+        model: str | None = None,
         effort: str = "medium",
         max_calls: int = 200,
         fee_bps: float = 10.0,
@@ -44,16 +43,23 @@ class ClaudeAllocator(Allocator):
         cache_dir: str | os.PathLike | None = "data/llm_cache",
         use_fallbacks: bool = True,
         max_tokens: int = 16_000,
+        provider: str = "anthropic",
+        base_url: str | None = None,
+        json_mode: str = "schema",
         client: Any = None,
     ):
         if not (isinstance(max_calls, int) and not isinstance(max_calls, bool) and max_calls >= 0):
             raise ValueError("max_calls must be an int >= 0")
         self.max_calls = max_calls
         self.cost_rate = (fee_bps + slippage_bps) / 10_000
-        self.llm = ClaudeCaller(
-            model=model, effort=effort, max_tokens=max_tokens,
-            use_fallbacks=use_fallbacks, cache_dir=cache_dir, client=client,
-        )
+        extra = {} if provider == "anthropic" else {"base_url": base_url, "json_mode": json_mode}
+        self.llm = make_caller(provider, model=model, effort=effort, max_tokens=max_tokens,
+                               use_fallbacks=use_fallbacks, cache_dir=cache_dir, client=client, **extra)
+        self.provider = provider
+        # e.g. "Swarm(claude)", "Swarm(gemini)", or "Swarm(groq:qwen/qwen3.8-27b)" for a non-default model
+        default = DEFAULT_MODEL if provider == "anthropic" else PROVIDERS[provider].default_model
+        name = "claude" if provider == "anthropic" else provider
+        self.label = name if self.llm.model == default else f"{name}:{self.llm.model}"
         self.reset()
 
     def reset(self) -> None:
@@ -88,7 +94,8 @@ class ClaudeAllocator(Allocator):
         try:
             reply = self.llm.ask(SYSTEM_PROMPT, prompt, self._schema(names))
         except Exception as e:  # keep the swarm trading on its last allocation; the error is recorded
-            self.llm.issues.append(f"{ctx.market.time}: Claude call failed ({type(e).__name__}: {e}); "
+            who = "Claude" if self.provider == "anthropic" else self.provider
+            self.llm.issues.append(f"{ctx.market.time}: {who} call failed ({type(e).__name__}: {e}); "
                                    "keeping the last allocation")
             return None
         if reply is None:

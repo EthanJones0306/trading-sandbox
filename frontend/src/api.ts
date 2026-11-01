@@ -34,6 +34,7 @@ export interface RunInfo {
   interval: string;
   agents: string[];
   swarm_specialists: string[] | null;
+  llm_provider?: string | null; // missing in files from before providers existed
   llm_model: string | null;
   llm_effort: string | null;
 }
@@ -68,8 +69,9 @@ export interface Overlay {
   [key: string]: unknown;
 }
 
-/** Claude usage counters, shared by LLM agents and Claude swarm allocators. */
+/** LLM usage counters, shared by LLM agents and LLM swarm allocators (any provider). */
 export interface LlmUsage {
+  provider?: string; // absent for Claude (anthropic)
   model: string;
   effort: string | null;
   api_calls: number;

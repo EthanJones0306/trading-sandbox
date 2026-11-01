@@ -8,7 +8,7 @@ import { SwarmDecisions } from "./Decisions";
 import { SpecialistsTable } from "./SpecialistsTable";
 import { UsageCard } from "./UsageCard";
 
-/** A swarm's allocations over time, its specialists' records and, for a Claude allocator, its usage and decisions. */
+/** A swarm's allocations over time, its specialists' records and, for an LLM allocator, its usage and decisions. */
 export function SwarmSection({ extra, endTime }: { extra: AgentExtra; endTime: number | null }) {
   const allocations = extra.allocations ?? [];
   const reports = extra.reports ?? [];
@@ -24,7 +24,7 @@ export function SwarmSection({ extra, endTime }: { extra: AgentExtra; endTime: n
 
   const latest = allocations[allocations.length - 1]?.allocation ?? {};
   const allocator = extra.allocator;
-  const claude = allocator?.label === "claude";
+  const usesLlm = typeof allocator?.api_calls === "number"; // an LLM allocator, whichever provider
   const every = extra.allocate_every_days;
 
   return (
@@ -41,8 +41,8 @@ export function SwarmSection({ extra, endTime }: { extra: AgentExtra; endTime: n
         )}
       </Card>
       {reports.length > 0 && <SpecialistsTable reports={reports} shares={latest} />}
-      {claude && allocator && <UsageCard usage={allocator} title="Claude allocator usage" />}
-      {claude && <SwarmDecisions decisions={allocator?.decisions ?? []} />}
+      {usesLlm && allocator && <UsageCard usage={allocator} title="LLM allocator usage" />}
+      {usesLlm && <SwarmDecisions decisions={allocator?.decisions ?? []} />}
     </>
   );
 }

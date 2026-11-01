@@ -73,7 +73,7 @@ export function LlmDecisions({ decisions }: { decisions: LlmDecision[] }) {
 
 export function SwarmDecisions({ decisions }: { decisions: SwarmDecision[] }) {
   return (
-    <Card id="decisions" title="Allocator decisions" sub="What Claude asked for and what the swarm applied after its limits. Times are UTC.">
+    <Card id="decisions" title="Allocator decisions" sub="What the model asked for and what the swarm applied after its limits. Times are UTC.">
       <Timeline
         items={decisions}
         render={(d) => {

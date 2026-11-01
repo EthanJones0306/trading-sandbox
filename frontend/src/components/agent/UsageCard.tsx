@@ -3,8 +3,8 @@ import type { LlmUsage } from "../../api";
 import { fmtCompact, fmtDateTime, fmtInt, fmtMoney, parseIssue } from "../../lib/format";
 import { Card } from "../Card";
 
-/** Claude calls, cache hits, tokens and estimated cost for an LLM agent or a Claude allocator. */
-export function UsageCard({ usage, title = "Claude usage" }: { usage: Partial<LlmUsage>; title?: string }) {
+/** LLM calls, cache hits, tokens and estimated cost for an LLM agent or an LLM allocator. */
+export function UsageCard({ usage, title = "LLM usage" }: { usage: Partial<LlmUsage>; title?: string }) {
   const served = Object.entries(usage.served_by ?? {});
   const issues = usage.issues ?? [];
   const cost = usage.est_cost_usd;
@@ -14,7 +14,7 @@ export function UsageCard({ usage, title = "Claude usage" }: { usage: Partial<Ll
         {usage.disabled && (
           <div className="callout critical" role="alert">
             <CircleAlert size={16} aria-hidden="true" />
-            <div><strong>Claude was disabled during this run.</strong> {usage.disabled}</div>
+            <div><strong>LLM calls stopped during this run.</strong> {usage.disabled}</div>
           </div>
         )}
         <dl className="facts">

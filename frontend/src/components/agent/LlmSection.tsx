@@ -23,7 +23,7 @@ export function LlmSection({ extra, symbols, endTime }: { extra: AgentExtra; sym
     <>
       <UsageCard usage={extra} />
       {chart.count > 0 && (
-        <Card id="weights" title="Target weights" sub="The weights Claude chose (after risk limits), held until its next decision.">
+        <Card id="weights" title="Target weights" sub="The weights the model chose (after risk limits), held until its next decision.">
           <ShareAreaChart rows={chart.rows} series={chart.series} label="Stacked target weights per asset over time" hasEndRow={chart.rows.length > chart.count} />
         </Card>
       )}

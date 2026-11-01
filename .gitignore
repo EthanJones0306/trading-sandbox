@@ -7,3 +7,5 @@ results/*
 !results/.gitkeep
 *.egg-info/
 data/llm_cache/
+.env
+.env.*
