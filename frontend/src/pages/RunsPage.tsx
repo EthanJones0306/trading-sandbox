@@ -1,0 +1,76 @@
+import { ChevronRight } from "lucide-react";
+import { Link } from "react-router-dom";
+import { api, type RunHeader } from "../api";
+import { EmptyState, ErrorState, Loading } from "../components/States";
+import { useAsync } from "../hooks/useAsync";
+import { fmtBytes, fmtIso, fmtPct, fmtPeriod, fmtPts, tone } from "../lib/format";
+
+export function RunsPage() {
+  const { data, error, loading, reload } = useAsync((signal) => api.runs(signal), []);
+
+  return (
+    <>
+      <div className="page-head">
+        <h1>Backtest runs</h1>
+        <p className="secondary">Every results file in <code>results/</code>, newest first.</p>
+      </div>
+      {error ? (
+        <ErrorState error={error} onRetry={reload} />
+      ) : loading && !data ? (
+        <Loading what="runs" />
+      ) : !data?.length ? (
+        <EmptyState title="No runs yet">
+          <p>
+            Backtest some agents from the project root and write the results into <code>results/</code>, for example{" "}
+            <code>
+              python -m sandbox run --symbols BTCUSDT ETHUSDT --start 2025-01-01 --end 2026-01-01 --agents buy_and_hold
+              dual_momentum swarm --out results/my-run.json
+            </code>
+            , or try synthetic prices with <code>python -m sandbox demo --out results/demo.json</code>. Then refresh this
+            page.
+          </p>
+        </EmptyState>
+      ) : (
+        <div className="run-grid">
+          {data.map((run) => <RunCard key={run.id} run={run} />)}
+        </div>
+      )}
+    </>
+  );
+}
+
+function RunCard({ run }: { run: RunHeader }) {
+  const best = run.best?.total_return ?? null;
+  const beat = best !== null && run.benchmark_return !== null ? best - run.benchmark_return : null;
+  return (
+    <Link to={`/runs/${encodeURIComponent(run.id)}`} className="card run-card">
+      <div className="run-card-title">
+        <span>{run.id}</span>
+        <ChevronRight size={18} aria-hidden="true" />
+      </div>
+      <div className="run-meta">
+        <span>{fmtPeriod(run.start_time, run.end_time)}</span>
+        <span>{run.symbols?.join(", ") ?? "—"}</span>
+        <span>{run.n_agents} agents</span>
+      </div>
+      <div className="run-compare">
+        <div>
+          <div className="label">Best agent</div>
+          <div className={`value ${tone(best)}`}>{fmtPct(best)}</div>
+          <div className="name" title={run.best?.name}>{run.best?.name ?? "—"}</div>
+        </div>
+        <div>
+          <div className="label">Benchmark</div>
+          <div className={`value ${tone(run.benchmark_return)}`}>{fmtPct(run.benchmark_return)}</div>
+          <div className="name">
+            {beat === null ? "equal-weight hold" : `best agent ${fmtPts(beat)}`}
+          </div>
+        </div>
+      </div>
+      <div className="run-foot">
+        <span>Modified {fmtIso(run.modified)} UTC</span>
+        <span>{run.run ? `${run.run.command} · ${run.run.interval}` : "older file"} · {fmtBytes(run.file_size)}</span>
+      </div>
+    </Link>
+  );
+}

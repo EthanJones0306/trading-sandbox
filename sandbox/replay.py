@@ -87,6 +87,7 @@ class BacktestResult:
     cost: CostModel
     benchmark: Metrics
     agents: list[AgentResult]
+    benchmark_curve: list[tuple[int, float]] = field(default_factory=list)
 
     def leaderboard(self) -> list[AgentResult]:
         """Agents ranked by final equity, best first."""
@@ -101,6 +102,7 @@ class BacktestResult:
             "starting_cash": self.starting_cash,
             "cost": asdict(self.cost),
             "benchmark": self.benchmark.to_dict(),
+            "benchmark_curve": self.benchmark_curve,
             "agents": [
                 {
                     "name": r.name,
@@ -191,9 +193,11 @@ def run_backtest(
         for k, agent in enumerate(agents)
     ]
     closes_by_symbol = {s: [c.close for c in candles[s]] for s in symbols}
-    bench = compute_metrics(benchmark_curve(closes_by_symbol, times, starting_cash), [], bars_per_year)
+    bench_curve = benchmark_curve(closes_by_symbol, times, starting_cash)
+    bench = compute_metrics(bench_curve, [], bars_per_year)
 
     return BacktestResult(
+        benchmark_curve=bench_curve,
         symbols=symbols,
         start_time=times[0],
         end_time=times[-1],

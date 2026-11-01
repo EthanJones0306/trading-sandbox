@@ -25,6 +25,23 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/python -m pytest -q
 ```
 
+## Dashboard
+
+Every `--out results/<name>.json` file shows up in a local dashboard. It includes:
+
+- a leaderboard
+- equity and drawdown curves against the benchmark
+- risk vs return
+- fees vs return
+- for each agent: its trades, swarm allocations over time, and Claude decisions with their rationale
+
+```bash
+cd frontend && npm install && npm run build && cd ..   # once, and after frontend changes
+.venv/bin/python -m sandbox serve                      # then open http://127.0.0.1:8765
+```
+
+It only listens on your own machine. For frontend development, see [frontend/README.md](frontend/README.md).
+
 ## How a backtest runs
 
 For every bar `i`, for each agent:

@@ -44,7 +44,7 @@ def _parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="Backtest agents on stored candles")
     _market_args(run)
     _run_args(run)
-    run.set_defaults(handler=_cmd_run)
+    run.set_defaults(handler=_cmd_run, command="run")
 
     demo = sub.add_parser("demo", help="Backtest agents on synthetic prices (no network)")
     demo.add_argument("--symbols", nargs="+", default=["AAA", "BBB", "CCC"])
@@ -52,11 +52,35 @@ def _parser() -> argparse.ArgumentParser:
     demo.add_argument("--bars", type=int, default=2000)
     demo.add_argument("--seed", type=int, default=0)
     _run_args(demo)
-    demo.set_defaults(handler=_cmd_demo)
+    demo.set_defaults(handler=_cmd_demo, command="demo")
 
     ls = sub.add_parser("agents", help="List built-in agents")
     ls.set_defaults(handler=_cmd_agents)
+
+    serve = sub.add_parser("serve", help="Open the results dashboard in your browser (local only)")
+    serve.add_argument("--results", default="results", help="directory of results JSON files (default results)")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8765)
+    serve.set_defaults(handler=_cmd_serve)
     return p
+
+
+def _cmd_serve(args) -> int:
+    from .server import DIST_DIR, make_server
+
+    server = make_server(args.results, args.host, args.port)
+    host, port = server.server_address[:2]
+    print(f"Dashboard: http://{host}:{port}  (results from {Path(args.results).resolve()})")
+    if not (DIST_DIR / "index.html").is_file():
+        print("The dashboard isn't built yet: cd frontend && npm install && npm run build")
+    print("Press Ctrl+C to stop.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
 
 
 def _market_args(p: argparse.ArgumentParser) -> None:
@@ -258,7 +282,17 @@ def _backtest(candles, args) -> int:
     if args.out:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(result.to_dict(), indent=2, allow_nan=False))
+        payload = result.to_dict()
+        payload["run"] = {  # how this run was made, for the dashboard and for reproducing it
+            "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "command": args.command,
+            "interval": args.interval,
+            "agents": list(args.agents),
+            "swarm_specialists": getattr(args, "swarm_specialists", None),
+            "llm_model": args.llm_model,
+            "llm_effort": args.llm_effort,
+        }
+        out.write_text(json.dumps(payload, allow_nan=False))
         print(f"\nFull results written to {out}")
     return 0
 

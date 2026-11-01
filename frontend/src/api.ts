@@ -1,0 +1,260 @@
+// Typed client for the read-only sandbox API (sandbox/server.py).
+
+/** [time (ms epoch, bar open), equity] pairs, in time order. */
+export type Curve = [number, number][];
+
+export interface Metrics {
+  total_return: number | null;
+  cagr: number | null;
+  volatility: number | null;
+  sharpe: number | null;
+  sortino: number | null;
+  /** Positive fraction: 0.25 means a 25% peak-to-trough loss. */
+  max_drawdown: number | null;
+  calmar: number | null;
+  n_trades: number | null;
+  n_round_trips: number | null;
+  win_rate: number | null;
+  total_fees: number | null;
+  final_equity: number | null;
+  exposure: number | null;
+}
+
+export type MetricKey = keyof Metrics;
+
+export interface CostModel {
+  fee_bps: number;
+  slippage_bps: number;
+  maintenance_rate: number;
+}
+
+export interface RunInfo {
+  created_at: string;
+  command: string;
+  interval: string;
+  agents: string[];
+  swarm_specialists: string[] | null;
+  llm_model: string | null;
+  llm_effort: string | null;
+}
+
+export interface RunHeader {
+  id: string;
+  file_size: number;
+  modified: string;
+  symbols: string[] | null;
+  start_time: number | null;
+  end_time: number | null;
+  n_bars: number | null;
+  starting_cash: number | null;
+  cost: CostModel | null;
+  run: RunInfo | null;
+  n_agents: number;
+  benchmark_return: number | null;
+  best: { name: string; total_return: number | null } | null;
+}
+
+export type AgentKind = "strategy" | "swarm" | "llm";
+
+export interface Policy {
+  every: number;
+  max_annual_turnover: number | null;
+  rebalances: number;
+  skipped_for_turnover: number;
+}
+
+export interface Overlay {
+  type: string;
+  [key: string]: unknown;
+}
+
+/** Claude usage counters, shared by LLM agents and Claude swarm allocators. */
+export interface LlmUsage {
+  model: string;
+  effort: string | null;
+  api_calls: number;
+  cache_hits: number;
+  input_tokens: number;
+  output_tokens: number;
+  est_cost_usd: number | null;
+  served_by: Record<string, number>;
+  disabled: string | null;
+  issues: string[];
+}
+
+export type Weights = Record<string, number>;
+
+export interface SpecialistReport {
+  name: string;
+  description: string;
+  weights: Weights;
+  days_live: number | null;
+  return_7d: number | null;
+  return_30d: number | null;
+  return_90d: number | null;
+  volatility_30d: number | null;
+  sharpe_30d: number | null;
+  drawdown: number | null;
+  max_drawdown: number | null;
+  turnover_30d: number | null;
+}
+
+export interface SwarmDecision {
+  time: number;
+  requested: Weights;
+  allocation: Weights;
+  rationale: string;
+  source: string;
+  served_by: string | null;
+  reports: SpecialistReport[];
+}
+
+export interface LlmDecision {
+  time: number;
+  weights: Weights;
+  rationale: string;
+  source: string;
+  served_by: string | null;
+  after_risk_limits?: Weights;
+}
+
+export type Allocator = { label: string; [key: string]: unknown } & Partial<LlmUsage> & {
+  decisions?: SwarmDecision[];
+};
+
+export interface Allocation {
+  time: number;
+  allocation: Weights;
+}
+
+export interface AgentExtra extends Partial<LlmUsage> {
+  policy?: Policy;
+  overlays?: Overlay[];
+  // swarm
+  allocator?: Allocator;
+  allocate_every_days?: number;
+  max_specialist?: number | null;
+  allocations?: Allocation[];
+  reports?: SpecialistReport[];
+  // llm agent
+  decide_every?: number;
+  anonymized?: boolean;
+  decisions?: LlmDecision[];
+}
+
+export interface AgentSummary {
+  index: number;
+  name: string;
+  kind: AgentKind;
+  metrics: Metrics;
+  equity_curve: Curve;
+  n_fills: number;
+  n_rejections: number;
+  n_errors: number;
+  extra: AgentExtra;
+}
+
+export interface RunSummary extends RunHeader {
+  benchmark: Metrics | null;
+  benchmark_curve: Curve | null;
+  agents: AgentSummary[];
+}
+
+export type FillKind =
+  | "spot_buy"
+  | "spot_sell"
+  | "open_long"
+  | "open_short"
+  | "close_long"
+  | "close_short"
+  | "liquidation";
+
+export interface Fill {
+  time: number;
+  kind: FillKind;
+  symbol: string;
+  quantity: number;
+  price: number;
+  fee: number;
+  realized_pnl: number;
+  position_id: number | string | null;
+}
+
+export interface Rejection {
+  time: number;
+  reason: string;
+  order: { type?: string; [key: string]: unknown };
+}
+
+export interface AgentDetail {
+  index: number;
+  name: string;
+  kind: AgentKind;
+  metrics: Metrics;
+  equity_curve: Curve;
+  fills: Fill[];
+  fills_total: number;
+  offset: number;
+  limit: number;
+  rejections: Rejection[];
+  rejections_total: number;
+  errors: string[];
+  extra: AgentExtra;
+}
+
+/** A failed request. `unreachable` means the API itself is not answering (not started, or a proxy error). */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number | null,
+    readonly unreachable: boolean,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, { signal, headers: { Accept: "application/json" } });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    throw new ApiError("The sandbox API is not reachable.", null, true);
+  }
+  const isJson = (response.headers.get("Content-Type") ?? "").includes("application/json");
+  if (!isJson) {
+    // The dev proxy answers with a non-JSON 5xx when the Python server is down.
+    throw new ApiError("The sandbox API is not reachable.", response.status, true);
+  }
+  const body: unknown = await response.json();
+  if (!response.ok) {
+    const message =
+      typeof body === "object" && body !== null && "error" in body ? String(body.error) : response.statusText;
+    throw new ApiError(message, response.status, false);
+  }
+  return body as T;
+}
+
+const enc = encodeURIComponent;
+
+// Run summaries are a few MB and do not change while a page is open, so they are shared
+// between the run view and its agent views. A failed request is not kept.
+const summaries = new Map<string, Promise<RunSummary>>();
+
+export const api = {
+  runs: (signal?: AbortSignal) => getJson<RunHeader[]>("/api/runs", signal),
+
+  run(id: string): Promise<RunSummary> {
+    let pending = summaries.get(id);
+    if (!pending) {
+      pending = getJson<RunSummary>(`/api/runs/${enc(id)}`);
+      pending.catch(() => summaries.delete(id));
+      summaries.set(id, pending);
+    }
+    return pending;
+  },
+
+  agent: (id: string, index: number, offset: number, limit: number, signal?: AbortSignal) =>
+    getJson<AgentDetail>(`/api/runs/${enc(id)}/agents/${index}?offset=${offset}&limit=${limit}`, signal),
+};

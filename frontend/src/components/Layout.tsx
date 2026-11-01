@@ -1,0 +1,26 @@
+import { Moon, Sun, TrendingUp } from "lucide-react";
+import { Link, Outlet } from "react-router-dom";
+import { useTheme } from "../hooks/useTheme";
+
+export function Layout() {
+  const { theme, toggle } = useTheme();
+  const next = theme === "dark" ? "light" : "dark";
+  return (
+    <>
+      <header className="topbar">
+        <div className="container topbar-inner">
+          <Link to="/" className="brand">
+            <span className="brand-mark"><TrendingUp size={16} aria-hidden="true" /></span>
+            <span>Trading sandbox <span className="brand-sub">results</span></span>
+          </Link>
+          <button type="button" className="btn btn-icon btn-ghost" onClick={toggle} aria-label={`Switch to ${next} theme`} title={`Switch to ${next} theme`}>
+            {theme === "dark" ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
+          </button>
+        </div>
+      </header>
+      <main className="container">
+        <Outlet />
+      </main>
+    </>
+  );
+}

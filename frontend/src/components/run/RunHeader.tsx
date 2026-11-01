@@ -1,0 +1,72 @@
+import { Link } from "react-router-dom";
+import type { RunSummary } from "../../api";
+import { fmtDays, fmtInt, fmtIso, fmtMoney, fmtPct, fmtPeriod } from "../../lib/format";
+
+export function RunHeader({ run }: { run: RunSummary }) {
+  const { cost, run: info } = run;
+  const usesClaude = run.agents.some((a) => a.kind === "llm" || a.extra.allocator?.label === "claude");
+  return (
+    <div className="page-head">
+      <nav className="crumbs" aria-label="Breadcrumb">
+        <Link to="/">Runs</Link>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">{run.id}</span>
+      </nav>
+      <h1 className="page-title">{run.id}</h1>
+      <dl className="facts">
+        <div>
+          <dt>Period (UTC)</dt>
+          <dd>{fmtPeriod(run.start_time, run.end_time)} <span className="muted">· {fmtDays(run.start_time, run.end_time)}</span></dd>
+        </div>
+        <div>
+          <dt>Symbols</dt>
+          <dd>{run.symbols?.join(", ") ?? "—"}</dd>
+        </div>
+        <div>
+          <dt>Bars</dt>
+          <dd>{fmtInt(run.n_bars)}{info ? ` × ${info.interval}` : ""}</dd>
+        </div>
+        <div>
+          <dt>Starting cash</dt>
+          <dd>{fmtMoney(run.starting_cash)}</dd>
+        </div>
+        <div>
+          <dt>Costs</dt>
+          <dd>
+            {cost
+              ? `${cost.fee_bps} bps fee · ${cost.slippage_bps} bps slippage · ${fmtPct(cost.maintenance_rate, { sign: false, digits: 2 })} maintenance`
+              : "—"}
+          </dd>
+        </div>
+        <div>
+          <dt>Created</dt>
+          <dd>{info ? `${fmtIso(info.created_at)} UTC` : `${fmtIso(run.modified)} UTC (file date)`}</dd>
+        </div>
+        {usesClaude && info?.llm_model && (
+          <div>
+            <dt>Claude</dt>
+            <dd>{info.llm_model}{info.llm_effort ? ` · ${info.llm_effort} effort` : ""}</dd>
+          </div>
+        )}
+      </dl>
+      {info && (
+        <details>
+          <summary>How it was made: <code>sandbox {info.command}</code> with {info.agents.length} agent specs</summary>
+          <div className="stack">
+            <div className="code-list">
+              {info.agents.map((spec, i) => <code key={`${spec}-${i}`}>{spec}</code>)}
+            </div>
+            {info.swarm_specialists && (
+              <div>
+                <div className="eyebrow">Swarm specialists</div>
+                <div className="code-list">
+                  {info.swarm_specialists.map((spec, i) => <code key={`${spec}-${i}`}>{spec}</code>)}
+                </div>
+              </div>
+            )}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
