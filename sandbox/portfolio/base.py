@@ -123,6 +123,7 @@ class WeightStrategy(Agent):
         self._bar_index = -1
         self._had_context = False
         self._was_forced = False
+        self.resuming = False
         self.last_targets: dict[str, float] | None = None
 
     @abstractmethod
@@ -136,12 +137,20 @@ class WeightStrategy(Agent):
     def reset(self) -> None:
         """Clear subclass state at the start of a run. Override if you keep state."""
 
+    def on_forced_bar(self, ctx: Context, scheduled: bool) -> None:
+        """Called on bars where an overlay forces the trade, so `target_weights` is skipped.
+
+        `scheduled` is True when targets would otherwise have been due. Override to keep
+        internal state moving while forced (the swarm keeps its specialists' records going).
+        """
+
     # --- Agent interface ----------------------------------------------------
 
     def on_start(self, symbols: Sequence[str]) -> None:
         self._bar_index = -1
         self._had_context = False
         self._was_forced = False
+        self.resuming = False
         self.last_targets = None
         self.policy.reset()
         for overlay in self.overlays:
@@ -155,7 +164,9 @@ class WeightStrategy(Agent):
             return []
         # Extra decision bars on top of the schedule: bar 1 (bar 0 can never decide) and
         # the first bar after an overlay stops forcing (e.g. a breaker's cooldown ends).
-        extra_chance = not self._had_context or self._was_forced
+        first_bar = not self._had_context
+        was_forced = self._was_forced
+        extra_chance = first_bar or was_forced
         self._had_context = True
         ctx = Context(market, portfolio, DAY_MS / (recent[-1].open_time - recent[-2].open_time), self._bar_index)
         prices = {s: market.price(s) for s in market.symbols}
@@ -164,6 +175,7 @@ class WeightStrategy(Agent):
             forced = overlay.force(ctx)
             if forced is not None:
                 self._was_forced = True
+                self.on_forced_bar(ctx, scheduled=first_bar or self.policy.due(ctx))
                 weights = clean_weights(forced, market.symbols)
                 orders = rebalance_orders(portfolio, prices, weights, threshold=0.0, cost_rate=self.cost_rate)
                 self.policy.record(orders, prices, ctx)  # never blocked; buys still count
@@ -172,6 +184,8 @@ class WeightStrategy(Agent):
 
         if not (extra_chance or self.policy.due(ctx)):
             return []
+        # True on the off-schedule bar right after a forced period ends (see on_forced_bar).
+        self.resuming = was_forced and not self.policy.due(ctx)
         raw = self.target_weights(ctx)
         if raw is None:
             return []

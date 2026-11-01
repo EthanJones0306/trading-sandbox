@@ -5,14 +5,15 @@ import pytest
 
 from sandbox import cli
 from sandbox.agents.llm import LLMAgent
+from sandbox.llm import ClaudeCaller
 from tests.test_agents_llm import FakeClient, reply
 
 
 @pytest.fixture
 def fake_claude(monkeypatch):
-    """Route every LLMAgent to a fake client, so these tests never reach the real API."""
+    """Route every Claude call to a fake client, so these tests never reach the real API."""
     client = FakeClient(lambda req, n: reply({"ASSET_A": 0.4, "ASSET_B": 0.4, "ASSET_C": 0.1}))
-    monkeypatch.setattr(LLMAgent, "_get_client", lambda self: client)
+    monkeypatch.setattr(ClaudeCaller, "_get_client", lambda self: client)
     return client
 
 
@@ -25,7 +26,7 @@ def test_build_agent_parses_llm_params():
     a = cli.build_agent("llm:decide_every=12,max_calls=5,anonymize=0,warmup_days=2.5,rebalance_threshold=0.05", args())
     assert isinstance(a, LLMAgent)
     assert (a.decide_every, a.max_calls, a.anonymize, a.warmup_days, a.rebalance_threshold) == (12, 5, False, 2.5, 0.05)
-    assert a.cache.directory is None and a.cost_rate == pytest.approx(0.0015)
+    assert a.llm.cache.directory is None and a.cost_rate == pytest.approx(0.0015)
     assert a.name == "Claude(opus-5-5,every=12,warmup_days=2.5,rebalance_threshold=0.05,anonymize=0,max_calls=5)"
     assert cli.build_agent("buy_and_hold", args()).name == "BuyAndHold"
 
@@ -61,10 +62,10 @@ def test_demo_with_llm_agent_reports_usage(fake_claude, tmp_path, capsys):
 
 def test_missing_credentials_are_reported_cleanly(monkeypatch, capsys):
     def no_client(self):
-        self._disabled = "could not create Claude client: no credentials"
-        raise RuntimeError(self._disabled)
+        self.disabled = "could not create Claude client: no credentials"
+        raise RuntimeError(self.disabled)
 
-    monkeypatch.setattr(LLMAgent, "_get_client", no_client)
+    monkeypatch.setattr(ClaudeCaller, "_get_client", no_client)
     assert cli.main(["demo", "--bars", "300", "--agents", "llm", "--llm-cache", "none"]) == 0
     printed = capsys.readouterr().out
     assert "stopped: could not create Claude client" in printed

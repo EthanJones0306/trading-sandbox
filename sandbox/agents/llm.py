@@ -13,34 +13,21 @@ same backtest is free and gives identical results.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import os
 import string
-import tempfile
-from collections import Counter
 from datetime import datetime, timezone
-from pathlib import Path
 from statistics import fmean, pstdev
 from typing import Any, Mapping, Sequence
 
+from sandbox.llm import DEFAULT_MODEL, EFFORTS, ClaudeCaller, parse_allocations
+from sandbox.llm import FALLBACK_BETA, ResponseCache  # noqa: F401 (re-exported)
 from sandbox.portfolio.base import Context, build_overlays, clean_weights
 from sandbox.portfolio.rebalance import CASH_RESERVE, rebalance_orders  # noqa: F401 (re-exported)
 from sandbox.types import Agent, Candle, MarketSnapshot, Order, PortfolioView
 
-DEFAULT_MODEL = "claude-opus-5-5"
-FALLBACK_BETA = "server-side-fallback-2026-07-01"
-# USD per million (input, output) tokens, for the spend estimate only.
-PRICES_PER_MTOK = {
-    "claude-fable-5-1": (10.0, 50.0),
-    "claude-opus-5-5": (4.0, 20.0),
-    "claude-sonnet-5-5": (2.0, 10.0),
-    "claude-haiku-5-5": (0.10, 0.50),
-}
 DAY_MS = 86_400_000
-# Errors that will repeat on every call (bad request, auth, permission, unknown model).
-PERSISTENT_STATUS = {400, 401, 403, 404}
 
 SYSTEM_PROMPT = """You manage a long-only crypto spot portfolio in a backtest.
 
@@ -87,7 +74,7 @@ class LLMAgent(Agent):
             raise ValueError("warmup_days must be a finite number >= 0")
         if not (math.isfinite(rebalance_threshold) and 0 <= rebalance_threshold < 1):
             raise ValueError("rebalance_threshold must be in [0, 1)")
-        if effort not in ("low", "medium", "high", "xhigh", "max"):
+        if effort not in EFFORTS:
             raise ValueError(f"unknown effort {effort!r}")
         if name is None:
             # Every non-default setting goes in the name, so variants can share a leaderboard.
@@ -104,17 +91,14 @@ class LLMAgent(Agent):
                     parts.append(f"{label}={value:g}" if isinstance(value, float) else f"{label}={value}")
             name = f"Claude({','.join(parts)})"
         super().__init__(name)
-        self.model = model
-        self.effort = effort
         self.decide_every = decide_every
         self.warmup_days = warmup_days
         self.rebalance_threshold = rebalance_threshold
         self.anonymize = anonymize
         self.max_calls = max_calls
         self.cost_rate = (fee_bps + slippage_bps) / 10_000
-        self.cache = ResponseCache(cache_dir)
-        self.use_fallbacks = use_fallbacks
-        self.max_tokens = max_tokens
+        self.llm = ClaudeCaller(model=model, effort=effort, max_tokens=max_tokens,
+                                use_fallbacks=use_fallbacks, cache_dir=cache_dir, client=client)
         self.risk_limits = {
             k: v for k, v in (("max_weight", max_weight), ("target_vol", target_vol),
                               ("risk_parity", bool(risk_parity)), ("max_drawdown", max_drawdown),
@@ -127,8 +111,15 @@ class LLMAgent(Agent):
             risk_parity=bool(risk_parity), risk_lookback_days=risk_lookback_days,
             max_weight=max_weight, max_drawdown=max_drawdown, cooldown_days=cooldown_days,
         )
-        self._client = client
         self._reset()
+
+    @property
+    def model(self) -> str:
+        return self.llm.model
+
+    @property
+    def effort(self) -> str:
+        return self.llm.effort
 
     # --- Agent interface ----------------------------------------------------
 
@@ -159,7 +150,7 @@ class LLMAgent(Agent):
                     prices = {s: market.price(s) for s in market.symbols}
                     weights = clean_weights(forced, market.symbols)
                     return rebalance_orders(portfolio, prices, weights, threshold=0.0, cost_rate=self.cost_rate)
-        if self._disabled:
+        if self.llm.disabled:
             return []
         self._bars_since_decision += 1
         if self._was_forced:  # e.g. a breaker's cooldown just ended: decide now, not next day
@@ -178,7 +169,7 @@ class LLMAgent(Agent):
         if self._attempts >= self.max_calls:
             if not self._budget_noted:
                 self._budget_noted = True
-                self._issues.append(f"max_calls={self.max_calls} reached; holding positions from here on")
+                self.llm.issues.append(f"max_calls={self.max_calls} reached; holding positions from here on")
             return []
         bars_per_day = DAY_MS / (recent[-1].open_time - recent[-2].open_time)
         prompt = self._prompt(market, portfolio, bars_per_day)
@@ -186,12 +177,12 @@ class LLMAgent(Agent):
         # decision point instead of retrying (and spending) on every bar.
         self._attempts += 1
         self._bars_since_decision = 0
-        reply = self._ask(prompt)
+        reply = self.llm.ask(SYSTEM_PROMPT, prompt, self._schema())
         if reply is None:
             return []
 
         weights, rationale, issues = parse_decision(reply["text"], list(self._aliases.values()))
-        self._issues.extend(f"{market.time}: {i}" for i in issues)
+        self.llm.issues.extend(f"{market.time}: {i}" for i in issues)
         if weights is None:
             return []
         by_symbol = {s: weights[a] for s, a in self._aliases.items()}
@@ -221,29 +212,22 @@ class LLMAgent(Agent):
         return Context(market, portfolio, DAY_MS / (recent[-1].open_time - recent[-2].open_time), self._bar_index)
 
     def summary(self) -> dict:
-        prices = PRICES_PER_MTOK.get(self.model)
-        cost = None
-        if prices:
-            cost = round(self._input_tokens / 1e6 * prices[0] + self._output_tokens / 1e6 * prices[1], 4)
         return {
             "model": self.model,
             "effort": self.effort,
             "decide_every": self.decide_every,
             "anonymized": self.anonymize,
-            "api_calls": self._api_calls,
-            "cache_hits": self._cache_hits,
-            "input_tokens": self._input_tokens,
-            "output_tokens": self._output_tokens,
-            "est_cost_usd": cost,  # this run's API calls only; cached replies are free
-            "served_by": dict(self._served_by),
-            "disabled": self._disabled,
-            "issues": list(self._issues),
+            **self.llm.usage(),  # api_calls, cache_hits, tokens, est_cost_usd, served_by
+            "disabled": self.llm.disabled,
+            "issues": list(self.llm.issues),
             "decisions": [{k: v for k, v in d.items() if k != "equity"} for d in self._decisions],
         }
 
     # --- internals ----------------------------------------------------------
 
     def _reset(self) -> None:
+        # The caller's issue list is this agent's too, so the summary keeps one ordered log.
+        self.llm.reset()
         for overlay in self.overlays:
             overlay.reset()
         self._bar_index = -1
@@ -255,13 +239,6 @@ class LLMAgent(Agent):
         self._bars_since_decision = 0
         self._attempts = 0
         self._decisions: list[dict] = []
-        self._issues: list[str] = []
-        self._api_calls = 0
-        self._cache_hits = 0
-        self._input_tokens = 0
-        self._output_tokens = 0
-        self._served_by: Counter[str] = Counter()
-        self._disabled: str | None = None
         self._budget_noted = False
 
     def _schema(self) -> dict:
@@ -349,77 +326,6 @@ class LLMAgent(Agent):
         ]
         return "\n".join(lines)
 
-    def _ask(self, prompt: str) -> dict | None:
-        """Return {"text", "source", "model"} or None when there is no usable reply."""
-        request = {
-            "model": self.model,
-            "max_tokens": self.max_tokens,
-            "system": SYSTEM_PROMPT,
-            "messages": [{"role": "user", "content": prompt}],
-            "output_config": {"effort": self.effort, "format": {"type": "json_schema", "schema": self._schema()}},
-        }
-        if self.use_fallbacks:
-            request["betas"] = [FALLBACK_BETA]
-            request["fallbacks"] = "default"
-
-        key = self.cache.key(request)
-        record = self.cache.get(key)
-        if record is not None:
-            self._cache_hits += 1
-            return self._usable(record, "cache")
-
-        client = self._get_client()
-        try:
-            response = client.beta.messages.create(**request)
-        except TypeError as e:  # raised before sending, e.g. no credentials; will not fix itself
-            self._disabled = f"Claude client setup error: {e}"
-            raise RuntimeError(f"{self._disabled} Set ANTHROPIC_API_KEY (or run `ant auth login`).") from e
-        except Exception as e:
-            self._api_calls += 1
-            if getattr(e, "status_code", None) in PERSISTENT_STATUS:
-                self._disabled = f"Claude API error {e.status_code}: {e}"
-            raise
-        self._api_calls += 1
-
-        usage = getattr(response, "usage", None)
-        self._input_tokens += getattr(usage, "input_tokens", 0) or 0
-        self._output_tokens += getattr(usage, "output_tokens", 0) or 0
-        record = {
-            "stop_reason": response.stop_reason,
-            "text": next((b.text for b in response.content if b.type == "text"), ""),
-            "model": getattr(response, "model", None),
-        }
-        self._served_by[record["model"] or "unknown"] += 1
-        if record["stop_reason"] in ("end_turn", "refusal", "max_tokens"):
-            try:
-                self.cache.put(key, record)
-            except OSError as e:  # keep the paid reply for this run even if it can't be saved
-                self._issues.append(f"could not write reply to cache: {e}")
-        return self._usable(record, "api")
-
-    def _usable(self, record: dict, source: str) -> dict | None:
-        stop = record.get("stop_reason")
-        if stop != "end_turn":
-            self._issues.append(f"no decision: stop_reason={stop}; holding")
-            return None
-        return {**record, "source": source}
-
-    def _get_client(self):
-        if self._client is None:
-            try:
-                import anthropic
-            except ImportError as e:
-                self._disabled = "the anthropic package is not installed"
-                raise RuntimeError(f'{self._disabled}. Run: pip install -e ".[llm]"') from e
-            try:
-                self._client = anthropic.Anthropic()
-            except Exception as e:
-                self._disabled = f"could not create Claude client: {e}"
-                raise RuntimeError(
-                    f"{self._disabled}. Set ANTHROPIC_API_KEY (or run `ant auth login`)."
-                ) from e
-        return self._client
-
 
 # --- pure helpers (tested directly) -----------------------------------------
 
@@ -463,95 +369,8 @@ def daily_closes(history: Sequence[Candle], bars_per_day: float, days: int) -> l
 
 
 def parse_decision(text: str, assets: Sequence[str]) -> tuple[dict[str, float] | None, str, list[str]]:
-    """Parse Claude's JSON reply into weights per asset.
-
-    Returns (weights or None if unusable, rationale, issues). Missing assets get weight 0,
-    out-of-range weights are clipped to [0, 1], and a total above 1 is scaled down to 1.
-    """
-    try:
-        data = json.loads(text)
-    except (json.JSONDecodeError, TypeError):
-        return None, "", [f"reply was not valid JSON: {str(text)[:200]!r}"]
-    if not isinstance(data, dict) or not isinstance(data.get("allocations"), list):
-        return None, "", ["reply had no allocations list"]
-
-    issues = []
-    weights = {a: 0.0 for a in assets}
-    seen = set()
-    for item in data["allocations"]:
-        if not isinstance(item, dict):
-            issues.append(f"ignored allocation {item!r}")
-            continue
-        asset, weight = item.get("asset"), item.get("weight")
-        if asset not in weights:
-            issues.append(f"ignored unknown asset {asset!r}")
-            continue
-        if isinstance(weight, bool) or not isinstance(weight, (int, float)):
-            issues.append(f"ignored non-numeric weight for {asset}: {weight!r}")
-            continue
-        try:
-            value = float(weight)
-        except OverflowError:  # an integer too large for a float
-            value = math.inf
-        if math.isnan(value):
-            issues.append(f"ignored non-numeric weight for {asset}: {weight!r}")
-            continue
-        if asset in seen:
-            issues.append(f"{asset} listed twice; using the last weight")
-        seen.add(asset)
-        clipped = min(1.0, max(0.0, value))
-        if clipped != value:
-            issues.append(f"{asset} weight {weight} clipped to {clipped}")
-        weights[asset] = clipped
-    missing = [a for a in assets if a not in seen]
-    if missing:
-        issues.append(f"no weight for {', '.join(missing)}; treated as 0")
-    total = sum(weights.values())
-    if total > 1 + 1e-9:
-        issues.append(f"weights summed to {total:.4f}; scaled down to 1")
-        weights = {a: w / total for a, w in weights.items()}
-    rationale = str(data.get("rationale", "")).strip()[:1000]
-    return weights, rationale, issues
-
-
-class ResponseCache:
-    """Claude replies on disk, one JSON file per request hash. cache_dir=None disables it."""
-
-    def __init__(self, directory: str | os.PathLike | None):
-        self.directory = Path(directory) if directory is not None else None
-
-    @staticmethod
-    def key(request: dict) -> str:
-        blob = json.dumps(request, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-        return hashlib.sha256(blob.encode()).hexdigest()
-
-    def get(self, key: str) -> dict | None:
-        if self.directory is None:
-            return None
-        try:
-            record = json.loads((self.directory / f"{key}.json").read_text())
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-            return None
-        valid = (
-            isinstance(record, dict)
-            and isinstance(record.get("stop_reason"), str)
-            and isinstance(record.get("text"), str)
-        )
-        return record if valid else None
-
-    def put(self, key: str, record: dict) -> None:
-        """Write atomically via a unique temp file, so concurrent runs can't clash."""
-        if self.directory is None:
-            return
-        self.directory.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.directory, prefix=f".{key[:16]}.", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w") as f:
-                f.write(json.dumps(record))
-            os.replace(tmp, self.directory / f"{key}.json")
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+    """Parse Claude's JSON reply into weights per asset; see `parse_allocations`."""
+    return parse_allocations(text, assets, key="asset")
 
 
 def _describe_limits(limits: Mapping[str, Any]) -> str:

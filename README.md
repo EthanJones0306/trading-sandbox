@@ -119,6 +119,30 @@ Note that `max_drawdown` limits each fall from a peak, not the total drawdown, b
 breaker re-engages. Also, `rsi_reversion` and `bollinger_reversion` only update their state on decision bars, so a
 signal that comes and goes during a breaker cooldown is missed.
 
+## Swarm
+
+A swarm runs several weight strategies ("specialists") and an allocator that decides how much capital each one
+gets. The details are in [docs/swarm-design.md](docs/swarm-design.md).
+
+```bash
+.venv/bin/python -m sandbox run ... --agents swarm "swarm:allocator=momentum" "swarm:allocator=claude,max_drawdown=0.2" \
+    --swarm-specialists dual_momentum vol_target_trend macd_trend sma_trend rsi_reversion bollinger_reversion risk_parity inverse_vol
+```
+
+- **Specialists** say what they'd hold, once a day by default. They don't trade.
+- **Shadow records.** Each specialist gets a simulated equity curve, after costs, that uses only past prices. The
+  swarm's own circuit breaker never changes these records.
+- **Allocators:**
+  - `equal`: the same share each.
+  - `momentum`: the top 3 by 30-day shadow Sharpe, in proportion to it, after 30 days of equal shares.
+  - `claude`: Claude reads every specialist's rule, current picks and record, plus the anonymized market summary,
+    and chooses the shares. It allocates weekly by default (`allocate_every_days`). If a call fails, it keeps its
+    previous shares.
+- **One combined book.** The holdings are the share-weighted mix of what the specialists want, run through the
+  usual risk settings in one account, so opposing trades net out.
+- **Spec options:** `allocator`, `allocate_every_days`, `max_specialist`, `top_k` (momentum), `max_calls` (claude),
+  plus every risk setting above. The Claude allocator uses `--llm-model`, `--llm-effort` and `--llm-cache`.
+
 ## Claude agent
 
 `llm` is an agent that asks Claude (default `claude-opus-5-5`) for target portfolio weights, once a day by default:

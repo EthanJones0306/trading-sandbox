@@ -14,6 +14,9 @@ from . import data
 from .agents import REGISTRY, make_agent
 from .agents.llm import DEFAULT_MODEL, LLMAgent
 from .portfolio import WeightStrategy
+from .swarm import (
+    DEFAULT_SPECIALISTS, ClaudeAllocator, EqualAllocator, MomentumAllocator, Swarm, build_swarm,
+)
 from .replay import BacktestResult, run_backtest
 from .types import Agent, CostModel
 
@@ -76,6 +79,10 @@ def _run_args(p: argparse.ArgumentParser) -> None:
     llm.add_argument("--llm-effort", default="medium", choices=["low", "medium", "high", "xhigh", "max"])
     llm.add_argument("--llm-cache", default=DEFAULT_LLM_CACHE,
                      help=f"directory for cached Claude replies (default {DEFAULT_LLM_CACHE}); 'none' disables")
+    swarm = p.add_argument_group(
+        "Swarm (agent spec 'swarm', e.g. swarm:allocator=claude,allocate_every_days=7,max_drawdown=0.2)")
+    swarm.add_argument("--swarm-specialists", nargs="+", default=None,
+                       help=f"specialist agent specs (default: {' '.join(DEFAULT_SPECIALISTS)})")
 
 
 # Parameters accepted in an "llm:..." spec, with how to read each value.
@@ -102,29 +109,93 @@ def _finite(x: float) -> float:
 
 
 def build_agent(spec: str, args) -> Agent:
-    """A built-in agent from its spec, or a Claude agent for specs starting with 'llm'."""
+    """A built-in agent from its spec, a Claude agent for 'llm:...', or a swarm for 'swarm:...'."""
     key, _, params = spec.strip().partition(":")
-    if key.strip() != "llm":
+    key = key.strip()
+    if key == "swarm":
+        return build_swarm_agent(params, args)
+    if key != "llm":
         agent = make_agent(spec)
         if isinstance(agent, WeightStrategy):  # size orders for the run's actual costs
             agent.cost_rate = (args.fee_bps + args.slippage_bps) / 10_000
         return agent
-    kwargs = {}
-    for item in filter(None, (p.strip() for p in params.split(","))):
-        name, sep, value = (x.strip() for x in item.partition("="))
-        if not sep or name not in LLM_PARAMS:
-            raise ValueError(f"bad llm parameter {item!r}; valid: {', '.join(LLM_PARAMS)}")
-        if name in kwargs:
-            raise ValueError(f"llm parameter {name!r} given more than once")
-        try:
-            kwargs[name] = LLM_PARAMS[name](value)
-        except (ValueError, KeyError):
-            raise ValueError(f"bad value for llm parameter {name!r}: {value!r}") from None
+    kwargs = _parse_params(params, LLM_PARAMS, "llm")
     cache = None if args.llm_cache.lower() == "none" else args.llm_cache
     return LLMAgent(
         model=args.llm_model, effort=args.llm_effort, cache_dir=cache,
         fee_bps=args.fee_bps, slippage_bps=args.slippage_bps, **kwargs,
     )
+
+
+def _parse_params(text: str, allowed: dict, kind: str) -> dict:
+    """Parse "a=1,b=2" with one reader per allowed name; clear ValueErrors otherwise."""
+    kwargs = {}
+    for item in filter(None, (p.strip() for p in text.split(","))):
+        name, sep, value = (x.strip() for x in item.partition("="))
+        if not sep or name not in allowed:
+            raise ValueError(f"bad {kind} parameter {item!r}; valid: {', '.join(allowed)}")
+        if name in kwargs:
+            raise ValueError(f"{kind} parameter {name!r} given more than once")
+        try:
+            kwargs[name] = allowed[name](value)
+        except (ValueError, KeyError):
+            raise ValueError(f"bad value for {kind} parameter {name!r}: {value!r}") from None
+    return kwargs
+
+
+def _int(v: str) -> int:
+    return int(v)
+
+
+# Parameters accepted in a "swarm:..." spec. allocator is equal, momentum or claude.
+SWARM_PARAMS = {
+    "allocator": lambda v: {"equal": "equal", "momentum": "momentum", "claude": "claude"}[v.lower()],
+    "allocate_every_days": lambda v: _finite(float(v)),
+    "max_specialist": lambda v: _finite(float(v)),
+    "top_k": _int,          # momentum allocator
+    "max_calls": _int,      # claude allocator
+    "rebalance_every": _int,
+    "min_trade": lambda v: _finite(float(v)),
+    "max_turnover": lambda v: _finite(float(v)),
+    **{k: LLM_PARAMS[k] for k in ("max_weight", "target_vol", "vol_lookback_days", "risk_parity",
+                                  "risk_lookback_days", "max_drawdown", "cooldown_days")},
+}
+
+
+def build_swarm_agent(params: str, args) -> Swarm:
+    """A Swarm from "swarm:allocator=claude,allocate_every_days=7,..." plus --swarm-specialists."""
+    kwargs = _parse_params(params, SWARM_PARAMS, "swarm")
+    kind = kwargs.pop("allocator", "equal")
+    top_k, max_calls = kwargs.pop("top_k", None), kwargs.pop("max_calls", None)
+    if top_k is not None and kind != "momentum":
+        raise ValueError("top_k only applies to allocator=momentum")
+    if max_calls is not None and kind != "claude":
+        raise ValueError("max_calls only applies to allocator=claude")
+    if kind == "claude":
+        cache = None if args.llm_cache.lower() == "none" else args.llm_cache
+        allocator = ClaudeAllocator(
+            model=args.llm_model, effort=args.llm_effort, cache_dir=cache,
+            fee_bps=args.fee_bps, slippage_bps=args.slippage_bps,
+            **({} if max_calls is None else {"max_calls": max_calls}),
+        )
+    elif kind == "momentum":
+        allocator = MomentumAllocator(**({} if top_k is None else {"top_k": top_k}))
+    else:
+        allocator = EqualAllocator()
+    shown = {"top_k": top_k, "max_calls": max_calls, **kwargs}
+    parts = [kind] + [f"{k}={v:g}" if isinstance(v, float) else f"{k}={v}" for k, v in shown.items() if v is not None]
+    cost_rate = (args.fee_bps + args.slippage_bps) / 10_000
+    if cost_rate >= 0.5:  # shadow books need a full switch (2x value traded) to cost less than everything
+        raise ValueError("a swarm needs --fee-bps + --slippage-bps below 5000")
+    specialists = getattr(args, "swarm_specialists", None)
+    try:
+        swarm = build_swarm(allocator, specialists, name=f"Swarm({','.join(parts)})", **kwargs)
+    except TypeError as e:  # e.g. a specialist that isn't a weight strategy
+        raise ValueError(f"{e} (swarm specialists must be weight strategies, e.g. {DEFAULT_SPECIALISTS[0]})") from None
+    swarm.cost_rate = cost_rate
+    for book in swarm.books:  # rebuilt at on_start too; keep them consistent before the run
+        book.cost_rate = cost_rate
+    return swarm
 
 
 def _cmd_download(args) -> int:
@@ -171,8 +242,9 @@ def _backtest(candles, args) -> int:
         raise ValueError("--fee-bps and --slippage-bps must be between 0 and 10000")
     agents = [build_agent(spec, args) for spec in args.agents]
     for a in agents:
-        if isinstance(a, LLMAgent):
-            print(f"{a.name}: at most {a.max_calls} Claude API calls; cached replies are reused for free.")
+        claude = a if isinstance(a, LLMAgent) else getattr(a, "allocator", None)
+        if isinstance(claude, (LLMAgent, ClaudeAllocator)):
+            print(f"{a.name}: at most {claude.max_calls} Claude API calls; cached replies are reused for free.")
     cost = CostModel(fee_bps=args.fee_bps, slippage_bps=args.slippage_bps)
     result = run_backtest(
         candles, agents,
@@ -195,6 +267,8 @@ def format_llm_usage(result: BacktestResult) -> list[str]:
     lines = []
     for r in result.agents:
         x = r.extra
+        if "api_calls" not in x:
+            x = x.get("allocator", {})  # a swarm with a Claude allocator
         if "api_calls" not in x:
             continue
         cost = "unknown" if x["est_cost_usd"] is None else f"~${x['est_cost_usd']:.2f}"
