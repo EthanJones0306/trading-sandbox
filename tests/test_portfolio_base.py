@@ -162,40 +162,54 @@ def policy_ctx(time, equity=1_000.0):
     return Context(SimpleNamespace(time=time, symbols=("A",)), PortfolioView(equity, {}, (), equity), 24.0, 0)
 
 
-def test_turnover_budget_blocks_then_frees_up_as_trades_age_out():
+def test_turnover_budget_blocks_buys_then_frees_up_as_trades_age_out():
     policy = RebalancePolicy(1, max_annual_turnover=1.0)
-    orders, prices = [MarketOrder("A", Side.BUY, 6.0)], {"A": 100.0}  # 600 / 1000 = 0.6 turnover
+    orders, prices = [MarketOrder("A", Side.BUY, 6.0)], {"A": 100.0}  # buys 600 / 1000 = 0.6
     t0 = 5 * DAY_MS
-    assert policy.allow(orders, prices, policy_ctx(t0))
+    assert policy.approve(orders, prices, policy_ctx(t0)) == orders
     assert policy.used() == pytest.approx(0.6)
-    assert not policy.allow(orders, prices, policy_ctx(t0 + DAY_MS))
-    assert not policy.allow(orders, prices, policy_ctx(t0 + YEAR_MS - 1))
-    assert policy.allow(orders, prices, policy_ctx(t0 + YEAR_MS))  # first trade is now 365 days old
+    assert policy.approve(orders, prices, policy_ctx(t0 + DAY_MS)) == []
+    assert policy.approve(orders, prices, policy_ctx(t0 + YEAR_MS - 1)) == []
+    assert policy.approve(orders, prices, policy_ctx(t0 + YEAR_MS)) == orders  # first buy is 365 days old
     assert policy.used() == pytest.approx(0.6)
     assert policy.summary() == {"every": 1, "max_annual_turnover": 1.0, "rebalances": 2, "skipped_for_turnover": 2}
 
 
-def test_turnover_counts_buys_and_sells_and_is_unlimited_by_default():
+def test_turnover_budget_never_blocks_or_charges_sells():
+    policy = RebalancePolicy(1, max_annual_turnover=0.5)
+    sell, buy = MarketOrder("A", Side.SELL, 3.0), MarketOrder("B", Side.BUY, 4.0)
+    prices = {"A": 100.0, "B": 100.0}  # sell 0.3, buy 0.4 of a 1000 portfolio
+    assert policy.approve([sell, buy], prices, policy_ctx(0)) == [sell, buy]
+    assert policy.used() == pytest.approx(0.4)  # only the buy is charged
+    # the next buy would exceed the budget: it is dropped, the sell still goes ahead
+    assert policy.approve([sell, buy], prices, policy_ctx(DAY_MS)) == [sell]
+    assert policy.approve([sell], prices, policy_ctx(2 * DAY_MS)) == [sell]
+    assert policy.used() == pytest.approx(0.4)
+    assert policy.summary()["skipped_for_turnover"] == 1 and policy.summary()["rebalances"] == 3
+
+
+def test_turnover_is_unlimited_by_default():
     policy = RebalancePolicy(1)
     orders = [MarketOrder("A", Side.SELL, 3.0), MarketOrder("B", Side.BUY, 1.0)]
     for day in range(50):
-        assert policy.allow(orders, {"A": 100.0, "B": 200.0}, policy_ctx(day * DAY_MS))
-    assert policy.used() == pytest.approx(50 * 0.5)
+        assert policy.approve(orders, {"A": 100.0, "B": 200.0}, policy_ctx(day * DAY_MS)) == orders
+    assert policy.used() == pytest.approx(50 * 0.2)
     policy.reset()
     assert policy.used() == 0 and policy.summary()["rebalances"] == 0
 
 
 def test_turnover_budget_end_to_end():
     # Daily bars, flat prices. Buy 90% on odd bars, sell everything on even bars, with a
-    # yearly budget of 2x: buy + sell (~1.78) fit, the next buy does not until both age out.
+    # yearly buying budget of 2x: two buys (1.8) fit, the third waits until the first ages
+    # out. Sells are never blocked, so the strategy can always get out.
     agent = Scripted(lambda ctx: {"A": 0.9} if ctx.bar_index % 2 else {}, rebalance_every=1, max_turnover=2.0)
     result = run(flat_candles(370, symbols=("A",), step=DAY_MS), agent, bars_per_year=365)
     buys = [(f.time - START) // DAY_MS for f in result.fills if f.kind is FillKind.SPOT_BUY]
     sells = [(f.time - START) // DAY_MS for f in result.fills if f.kind is FillKind.SPOT_SELL]
-    assert (buys, sells) == ([2, 368], [3, 369])
+    assert (buys, sells) == ([2, 4, 368], [3, 5, 369])
     summary = agent.summary()["policy"]
-    assert summary["rebalances"] == 4
-    assert summary["skipped_for_turnover"] == len(range(3, 366, 2))
+    assert summary["rebalances"] == 6
+    assert summary["skipped_for_turnover"] == len(range(5, 366, 2))
     assert result.rejections == [] and result.errors == []
 
 
@@ -270,9 +284,10 @@ def test_force_trades_on_a_non_due_bar_and_skips_the_strategy():
     overlay = ForceAt(7, {"A": 0.5})
     agent = Scripted(lambda ctx: {"A": 0.0}, rebalance_every=5, overlays=[overlay])
     result = run(flat_candles(12), agent)
-    assert agent.calls == [1, 5, 10]  # bar 1 wants no A, which needs no trade
+    # bar 1 wants no A (no trade needed); bar 8 is the first bar after the forced bar 7
+    assert agent.calls == [1, 5, 8, 10]
     assert [(f.kind, f.time) for f in result.fills] == [(FillKind.SPOT_BUY, START + 8 * HOUR_MS),
-                                                        (FillKind.SPOT_SELL, START + 11 * HOUR_MS)]
+                                                        (FillKind.SPOT_SELL, START + 9 * HOUR_MS)]
     assert overlay.resets == 1
 
 
@@ -296,5 +311,5 @@ def test_on_start_resets_policy_and_overlays():
     second = run(candles, agent, bars_per_year=365)
     assert first.fills == second.fills and first.equity_curve == second.equity_curve
     assert overlay.resets == 2
-    assert agent.summary()["policy"]["rebalances"] == 1
+    assert agent.summary()["policy"]["rebalances"] == 2  # buy 0.9, then the (uncharged) sell
     assert agent.summary()["overlays"] == [{"type": "ForceAt"}]

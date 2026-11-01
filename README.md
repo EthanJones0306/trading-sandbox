@@ -58,7 +58,8 @@ Defaults: 0.10% fee per fill, 0.05% slippage, 0.4% maintenance margin. Change th
 | `sandbox/types.py` | Shared contract: candles, orders, fills, portfolio view, `Agent` base class |
 | `sandbox/data/` | Binance downloader, SQLite candle store, synthetic price generator, timestamp alignment |
 | `sandbox/engine/` | `Account` ledger and `Broker` (fills, fees, slippage, leverage, liquidation) |
-| `sandbox/agents/` | Baselines: buy-and-hold, random, SMA crossover, mean reversion |
+| `sandbox/agents/` | Baselines, weight-based strategies, indicators, the Claude agent |
+| `sandbox/portfolio/` | Weight-strategy pipeline, risk overlays, rebalance rules, weights → orders |
 | `sandbox/metrics.py` | Return, CAGR, Sharpe, Sortino, max drawdown, win rate, exposure, benchmark |
 | `sandbox/replay.py` | The runner that steps every agent through history |
 | `sandbox/cli.py` | `python -m sandbox {download,run,demo,agents}` |
@@ -82,6 +83,41 @@ Leave some cash for fees and slippage, or orders are rejected for insufficient f
 Rejections reach `on_reject` and are listed in the results.
 
 To use your agent from the CLI, add it to `REGISTRY` in `sandbox/agents/__init__.py`.
+
+## Weight-based strategies and risk settings
+
+Most strategies only decide **what to hold**: `target_weights(ctx)` returns a share of portfolio value per
+asset, and the rest is cash. A shared pipeline (`sandbox/portfolio/`) then applies risk overlays, decides
+whether a trade is due, and turns the weights into orders. These strategies work on daily closes sampled
+from the hourly data and re-decide once a day. Window settings are in days.
+
+| Key | Holds |
+|---|---|
+| `dual_momentum` | The `top_k` (2) best performers over `lookback_days` (30), only if their return is positive |
+| `inverse_vol` | Everything, weighted by 1 / daily volatility |
+| `sma_trend` | Each asset (1/N) while its 20-day average is above its 50-day average |
+| `vol_target_trend` | `sma_trend`, with exposure scaled toward 50% yearly volatility |
+| `macd_trend` | Each asset (1/N) while MACD(12, 26) is above its 9-day signal line |
+| `rsi_reversion` | An asset (1/N) from RSI < 35 until RSI > 60 |
+| `bollinger_reversion` | An asset (1/N) from a close below the lower band until it is back above the middle |
+| `risk_parity` | Everything, sized so each asset contributes equal risk |
+
+Every weight-based strategy (and the `llm` agent) also takes these settings, all off by default:
+
+| Setting | Effect |
+|---|---|
+| `max_weight=0.4` | No asset above 40%; the excess stays in cash |
+| `target_vol=0.5` | Scale total exposure toward 50% yearly volatility (never above 100% invested) |
+| `risk_parity=1` | Reshape weights so each held asset contributes equal risk |
+| `max_drawdown=0.2`, `cooldown_days=7` | Sell everything after a 20% fall from the peak, wait 7 days, then re-engage with a fresh peak |
+| `max_turnover=6` | Buy at most 6× the portfolio's value per rolling year; sells are never blocked |
+| `rebalance_every=24`, `min_trade=0.02` | Re-decide every 24 bars; skip per-asset changes under 2% of value |
+
+Example: `--agents dual_momentum "dual_momentum:target_vol=0.5,max_drawdown=0.2" "llm:max_weight=0.4"`.
+
+Note that `max_drawdown` limits each fall from a peak, not the total drawdown, because the peak resets each time the
+breaker re-engages. Also, `rsi_reversion` and `bollinger_reversion` only update their state on decision bars, so a
+signal that comes and goes during a breaker cooldown is missed.
 
 ## Claude agent
 

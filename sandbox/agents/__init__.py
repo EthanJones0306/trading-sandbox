@@ -43,7 +43,8 @@ REGISTRY: dict[str, type[Agent]] = {
 
 # WeightStrategy settings that make_agent accepts for every weight-based agent.
 _WEIGHT_STRATEGY_PARAMS = [
-    p for p in inspect.signature(WeightStrategy).parameters if p not in ("overlays", "name")
+    # cost_rate is left out: the CLI sets it from the run's --fee-bps/--slippage-bps.
+    p for p in inspect.signature(WeightStrategy).parameters if p not in ("overlays", "name", "cost_rate")
 ]
 
 

@@ -12,8 +12,8 @@ class RiskParity(WeightStrategy):
     """
 
     def __init__(self, risk_parity: bool = True, **kwargs):
-        if not risk_parity:
-            raise ValueError("RiskParity always uses the risk-parity overlay")
+        if risk_parity != 1:  # only True / 1 makes sense here
+            raise ValueError(f"RiskParity always uses the risk-parity overlay (risk_parity=1), got {risk_parity!r}")
         super().__init__(risk_parity=True, **kwargs)
 
     def target_weights(self, ctx: Context) -> dict[str, float]:

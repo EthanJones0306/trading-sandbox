@@ -235,7 +235,7 @@ def test_risk_parity_diagonal_sample_covariance_gives_inverse_vol_and_keeps_tota
     overlay = RiskParity(lookback_days=4)
     out = overlay.apply({"A": 0.3, "B": 0.3, "C": 0.0}, ctx_for(closes))
     assert out == {"A": pytest.approx(0.4), "B": pytest.approx(0.2), "C": 0.0}
-    assert overlay.summary() == {"lookback_days": 4, "applied": 1}
+    assert overlay.summary() == {"lookback_days": 4, "applied": 1, "not_converged": 0}
 
 
 def test_risk_parity_correlated_assets_get_equal_risk_contributions():

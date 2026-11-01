@@ -273,7 +273,8 @@ def test_make_agent_unknown_param_lists_own_and_base_params():
         make_agent("dual_momentum:topk=1")
     message = str(error.value)
     valid = message.split("valid parameters: ")[1].split(";")[0].split(", ")
-    base = [p for p in inspect.signature(WeightStrategy).parameters if p not in ("overlays", "name")]
+    # cost_rate is not a spec parameter: the CLI sets it from the run's costs
+    base = [p for p in inspect.signature(WeightStrategy).parameters if p not in ("overlays", "name", "cost_rate")]
     assert valid == ["lookback_days", "top_k", *base]
 
 

@@ -119,7 +119,7 @@ class LLMAgent(Agent):
             k: v for k, v in (("max_weight", max_weight), ("target_vol", target_vol),
                               ("risk_parity", bool(risk_parity)), ("max_drawdown", max_drawdown),
                               ("cooldown_days", cooldown_days if max_drawdown is not None else None))
-            if v
+            if v is not None and v is not False  # a 0-day cooldown is a real setting
         }
         # The same overlays every weight strategy uses, applied after Claude's weights.
         self.overlays = build_overlays(
@@ -141,8 +141,6 @@ class LLMAgent(Agent):
         }
 
     def decide(self, market: MarketSnapshot, portfolio: PortfolioView) -> list[Order]:
-        if self._disabled:
-            return []
         if self._start_time is None:
             if not self._aliases:  # used without the runner's on_start
                 self.on_start(market.symbols)
@@ -152,13 +150,21 @@ class LLMAgent(Agent):
         self._bar_index += 1
         ctx = self._context(market, portfolio)
         if ctx is not None:
-            for overlay in self.overlays:  # e.g. a drawdown breaker; checked every bar
+            # Checked every bar, even if the agent has been disabled by an API error,
+            # so a drawdown breaker keeps protecting the positions it holds.
+            for overlay in self.overlays:
                 forced = overlay.force(ctx)
                 if forced is not None:
+                    self._was_forced = True
                     prices = {s: market.price(s) for s in market.symbols}
                     weights = clean_weights(forced, market.symbols)
                     return rebalance_orders(portfolio, prices, weights, threshold=0.0, cost_rate=self.cost_rate)
+        if self._disabled:
+            return []
         self._bars_since_decision += 1
+        if self._was_forced:  # e.g. a breaker's cooldown just ended: decide now, not next day
+            self._was_forced = False
+            self._bars_since_decision = self.decide_every
         if (market.time - self._start_time) / DAY_MS < self.warmup_days:
             return []
         if self._attempts and self._bars_since_decision < self.decide_every:
@@ -241,6 +247,7 @@ class LLMAgent(Agent):
         for overlay in self.overlays:
             overlay.reset()
         self._bar_index = -1
+        self._was_forced = False
         self._aliases: dict[str, str] = {}
         self._start_time: int | None = None
         self._base_prices: dict[str, float] = {}

@@ -62,17 +62,33 @@ def portfolio_vol(
     return math.sqrt(max(0.0, variance) * annualization)  # max: rounding can leave a tiny negative
 
 
-def erc_weights(cov: Sequence[Sequence[float]], max_iter: int = 1000, tol: float = 1e-10) -> list[float]:
+def erc_weights(cov: Sequence[Sequence[float]], max_iter: int = 100_000, tol: float = 1e-10) -> list[float]:
     """Long-only equal-risk-contribution weights (summing to 1) for a covariance with positive variances.
 
-    Cyclical coordinate descent on 1/2 x'Σx - (1/n) Σ ln x_i, whose minimum has every
-    risk contribution x_i (Σx)_i equal to 1/n; each step solves a quadratic in x_i that
-    always has a positive root. Starts from inverse-vol, which is exact for a diagonal Σ.
-    Stops when every contribution is within `tol` (relative) of 1/n.
+    See `erc_solve`, which also reports whether the solution converged.
+    """
+    return erc_solve(cov, max_iter, tol)[0]
+
+
+def erc_solve(
+    cov: Sequence[Sequence[float]], max_iter: int = 100_000, tol: float = 1e-10
+) -> tuple[list[float], bool]:
+    """Equal-risk-contribution weights summing to 1, and whether they converged.
+
+    Two assets have an exact answer: inverse volatility, whatever the correlation.
+    Otherwise cyclical coordinate descent on 1/2 x'Σx - (1/n) Σ ln x_i, whose minimum has
+    every risk contribution x_i (Σx)_i equal to 1/n; each step solves a quadratic in x_i
+    that always has a positive root. Starts from inverse-vol, which is exact for a
+    diagonal Σ. Stops when every contribution is within `tol` (relative) of 1/n. Very
+    highly correlated assets converge slowly, hence the large iteration cap.
     """
     n = len(cov)
     b = 1 / n
     x = [math.sqrt(b / cov[i][i]) for i in range(n)]
+    if n <= 2:
+        total = sum(x)
+        return [xi / total for xi in x], True
+    converged = False
     for _ in range(max_iter):
         for i in range(n):
             c = sum(cov[i][j] * x[j] for j in range(n) if j != i)
@@ -81,9 +97,10 @@ def erc_weights(cov: Sequence[Sequence[float]], max_iter: int = 1000, tol: float
             x[i] = 2 * b / (d + c) if c > 0 else (d - c) / (2 * cov[i][i])
         contributions = [x[i] * sum(cov[i][j] * x[j] for j in range(n)) for i in range(n)]
         if max(abs(rc - b) for rc in contributions) <= tol * b:
+            converged = True
             break
     total = sum(x)
-    return [xi / total for xi in x]
+    return [xi / total for xi in x], converged
 
 
 def _check_positive(name: str, value: float) -> None:
@@ -173,6 +190,7 @@ class RiskParity(RiskOverlay):
 
     def reset(self) -> None:
         self.applied = 0
+        self.not_converged = 0
 
     def apply(self, weights: dict[str, float], ctx: Context) -> dict[str, float]:
         held = [s for s, w in weights.items() if w > 0]
@@ -181,15 +199,18 @@ class RiskParity(RiskOverlay):
         cov = covariance(ctx, held, self.lookback_days)
         if cov is None or any(cov[i][i] <= 0 for i in range(len(held))):
             return weights
+        solved, converged = erc_solve(cov)
+        if not converged:  # use the best estimate, but make it visible in the results
+            self.not_converged += 1
         total = sum(weights[s] for s in held)
         out = dict(weights)
-        for s, w in zip(held, erc_weights(cov)):
+        for s, w in zip(held, solved):
             out[s] = w * total
         self.applied += 1
         return out
 
     def summary(self) -> dict:
-        return {"lookback_days": self.lookback_days, "applied": self.applied}
+        return {"lookback_days": self.lookback_days, "applied": self.applied, "not_converged": self.not_converged}
 
 
 class DrawdownBreaker(RiskOverlay):

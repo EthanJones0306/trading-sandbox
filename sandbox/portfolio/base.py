@@ -122,6 +122,7 @@ class WeightStrategy(Agent):
         ) + list(overlays)
         self._bar_index = -1
         self._had_context = False
+        self._was_forced = False
         self.last_targets: dict[str, float] | None = None
 
     @abstractmethod
@@ -140,6 +141,7 @@ class WeightStrategy(Agent):
     def on_start(self, symbols: Sequence[str]) -> None:
         self._bar_index = -1
         self._had_context = False
+        self._was_forced = False
         self.last_targets = None
         self.policy.reset()
         for overlay in self.overlays:
@@ -151,8 +153,9 @@ class WeightStrategy(Agent):
         recent = market.history(market.symbols[0], 2)
         if len(recent) < 2:  # bar spacing is unknown until there are two bars
             return []
-        # Bar 0 can never decide, so the first bar that can (bar 1) is due as well.
-        first_chance = not self._had_context
+        # Extra decision bars on top of the schedule: bar 1 (bar 0 can never decide) and
+        # the first bar after an overlay stops forcing (e.g. a breaker's cooldown ends).
+        extra_chance = not self._had_context or self._was_forced
         self._had_context = True
         ctx = Context(market, portfolio, DAY_MS / (recent[-1].open_time - recent[-2].open_time), self._bar_index)
         prices = {s: market.price(s) for s in market.symbols}
@@ -160,12 +163,14 @@ class WeightStrategy(Agent):
         for overlay in self.overlays:
             forced = overlay.force(ctx)
             if forced is not None:
+                self._was_forced = True
                 weights = clean_weights(forced, market.symbols)
                 orders = rebalance_orders(portfolio, prices, weights, threshold=0.0, cost_rate=self.cost_rate)
-                self.policy.record(orders, prices, ctx)  # never blocked, but counted in the budget
+                self.policy.record(orders, prices, ctx)  # never blocked; buys still count
                 return orders
+        self._was_forced = False
 
-        if not (first_chance or self.policy.due(ctx)):
+        if not (extra_chance or self.policy.due(ctx)):
             return []
         raw = self.target_weights(ctx)
         if raw is None:
@@ -176,9 +181,7 @@ class WeightStrategy(Agent):
         self.last_targets = weights
 
         orders = rebalance_orders(portfolio, prices, weights, threshold=self.min_trade, cost_rate=self.cost_rate)
-        if not orders or not self.policy.allow(orders, prices, ctx):
-            return []
-        return orders
+        return self.policy.approve(orders, prices, ctx) if orders else []
 
     def summary(self) -> dict:
         return {
@@ -202,6 +205,17 @@ def build_overlays(
     The breaker only acts through `force`. Risk parity reshapes weights, the vol target
     then scales the total, and the cap is applied last as a hard per-asset limit.
     """
+    # Validate every setting, even for overlays that are off, so a typo can't hide.
+    for label, days in (("vol_lookback_days", vol_lookback_days), ("risk_lookback_days", risk_lookback_days)):
+        if isinstance(days, bool) or not (isinstance(days, (int, float)) and math.isfinite(days) and days >= 1):
+            raise ValueError(f"{label} must be a number of days >= 1, got {days!r}")
+    if isinstance(cooldown_days, bool) or not (
+        isinstance(cooldown_days, (int, float)) and math.isfinite(cooldown_days) and cooldown_days >= 0
+    ):
+        raise ValueError(f"cooldown_days must be a finite number >= 0, got {cooldown_days!r}")
+    if risk_parity not in (0, 1):  # True/False or 0/1
+        raise ValueError(f"risk_parity must be 0 or 1, got {risk_parity!r}")
+
     overlays: list[RiskOverlay] = []
     if max_drawdown is None and not risk_parity and target_vol is None and max_weight is None:
         return overlays
