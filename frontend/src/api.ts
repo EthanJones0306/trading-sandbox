@@ -104,6 +104,16 @@ export interface LlmUsage {
   served_by: Record<string, number>;
   disabled: string | null;
   issues: string[];
+  // Present when a fallback chain was used: the backup providers, and each provider's own counters.
+  fallbacks?: string[];
+  by_provider?: Record<string, ProviderUsage>;
+}
+
+export interface ProviderUsage {
+  model: string;
+  api_calls: number;
+  cache_hits: number;
+  disabled: string | null;
 }
 
 export type Weights = Record<string, number>;

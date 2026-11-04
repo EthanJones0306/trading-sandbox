@@ -12,7 +12,7 @@ from typing import Any, Sequence
 
 from sandbox import data
 from sandbox.cli import DEFAULT_LLM_CACHE, check_costs, resolved_llm_model
-from sandbox.llm import EFFORTS, PROVIDERS
+from sandbox.llm import EFFORTS, PROVIDERS, parse_fallbacks
 
 from .files import write_json_atomic
 
@@ -21,6 +21,7 @@ SYMBOL = re.compile(r"^[A-Z0-9]{2,30}$")
 DAY_MS = 86_400_000
 MAX_WARMUP_DAYS = 3650
 LLM_KEYS = ("provider", "model", "effort", "base_url", "json_mode", "cache")
+OPTIONAL_LLM_KEYS = ("fallbacks",)  # absent in sessions saved before fallback providers existed
 FIELDS = ("name", "created_at", "started_at", "symbols", "interval", "agents", "swarm_specialists",
           "cash", "fee_bps", "slippage_bps", "warmup_days", "llm")
 
@@ -97,6 +98,7 @@ class LiveConfig:
             cash=self.cash, fee_bps=self.fee_bps, slippage_bps=self.slippage_bps,
             llm_provider=llm["provider"], llm_model=llm["model"], llm_effort=llm["effort"],
             llm_base_url=llm["base_url"], llm_json=llm["json_mode"], llm_cache=llm["cache"],
+            llm_fallback=[f"{p}={m}" for p, m in llm.get("fallbacks", [])],
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -207,8 +209,18 @@ def _number(d: dict, key: str) -> float:
 
 
 def _check_llm(llm: Any) -> None:
-    if not isinstance(llm, dict) or set(llm) != set(LLM_KEYS):
-        raise ValueError(f"llm must be an object with exactly: {', '.join(LLM_KEYS)}")
+    if not isinstance(llm, dict) or not set(LLM_KEYS) <= set(llm) <= set(LLM_KEYS + OPTIONAL_LLM_KEYS):
+        raise ValueError(f"llm must be an object with: {', '.join(LLM_KEYS)} (and optionally "
+                         f"{', '.join(OPTIONAL_LLM_KEYS)})")
+    if "fallbacks" in llm:
+        fallbacks = llm["fallbacks"]
+        # Stored with models resolved, so a restart never switches model.
+        if not isinstance(fallbacks, list) or not all(
+                isinstance(f, list) and len(f) == 2 and all(isinstance(x, str) and x for x in f) for f in fallbacks):
+            raise ValueError("llm fallbacks must be a list of [provider, model] pairs")
+        parse_fallbacks(fallbacks)  # known providers, none twice
+        if any(p == llm["provider"] for p, _ in fallbacks):
+            raise ValueError("llm fallbacks repeat the main provider")
     if llm["provider"] not in ("anthropic", *PROVIDERS):
         raise ValueError(f"unknown llm provider {llm['provider']!r}")
     if llm["effort"] not in EFFORTS:

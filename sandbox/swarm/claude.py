@@ -46,6 +46,7 @@ class ClaudeAllocator(Allocator):
         provider: str = "anthropic",
         base_url: str | None = None,
         json_mode: str = "schema",
+        fallback_providers: Sequence[Any] = (),
         client: Any = None,
     ):
         if not (isinstance(max_calls, int) and not isinstance(max_calls, bool) and max_calls >= 0):
@@ -54,12 +55,15 @@ class ClaudeAllocator(Allocator):
         self.cost_rate = (fee_bps + slippage_bps) / 10_000
         extra = {} if provider == "anthropic" else {"base_url": base_url, "json_mode": json_mode}
         self.llm = make_caller(provider, model=model, effort=effort, max_tokens=max_tokens,
-                               use_fallbacks=use_fallbacks, cache_dir=cache_dir, client=client, **extra)
+                               use_fallbacks=use_fallbacks, cache_dir=cache_dir, client=client,
+                               fallback_providers=fallback_providers, **extra)
         self.provider = provider
         # e.g. "Swarm(claude)", "Swarm(gemini)", or "Swarm(groq:qwen/qwen3.8-27b)" for a non-default model
         default = DEFAULT_MODEL if provider == "anthropic" else PROVIDERS[provider].default_model
         name = "claude" if provider == "anthropic" else provider
         self.label = name if self.llm.model == default else f"{name}:{self.llm.model}"
+        # e.g. "Swarm(groq+mistral+gemini)" when other providers take over after the first
+        self.label += "".join(f"+{p}" for p in getattr(self.llm, "providers", [])[1:])
         self.reset()
 
     def reset(self) -> None:

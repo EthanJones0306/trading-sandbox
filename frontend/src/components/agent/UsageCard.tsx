@@ -6,6 +6,7 @@ import { Card } from "../Card";
 /** LLM calls, cache hits, tokens and estimated cost for an LLM agent or an LLM allocator. */
 export function UsageCard({ usage, title = "LLM usage" }: { usage: Partial<LlmUsage>; title?: string }) {
   const served = Object.entries(usage.served_by ?? {});
+  const chain = Object.entries(usage.by_provider ?? {});
   const issues = usage.issues ?? [];
   const cost = usage.est_cost_usd;
   return (
@@ -31,6 +32,22 @@ export function UsageCard({ usage, title = "LLM usage" }: { usage: Partial<LlmUs
             <dd>{served.length ? served.map(([model, n]) => `${model} × ${fmtInt(n)}`).join(", ") : "—"}</dd>
           </div>
         </dl>
+        {chain.length > 0 && (
+          <div>
+            <h3 className="muted" style={{ fontSize: "0.85em", marginBottom: 6 }}>Providers, tried in this order</h3>
+            <ol className="issues">
+              {chain.map(([name, p]) => (
+                <li key={name}>
+                  <span><strong>{name}</strong> · {p.model}</span>
+                  <span className="muted">
+                    {fmtInt(p.api_calls)} calls, {fmtInt(p.cache_hits)} cached
+                    {p.disabled ? ` · stopped: ${p.disabled}` : ""}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
         {issues.length > 0 && (
           <details>
             <summary>{issues.length} issue{issues.length === 1 ? "" : "s"} reported</summary>

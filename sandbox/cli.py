@@ -15,7 +15,7 @@ from .data.intervals import calendar
 from .envfile import load_env_file
 from .agents import REGISTRY, make_agent
 from .agents.llm import DEFAULT_MODEL, LLMAgent
-from .llm import PROVIDERS
+from .llm import PROVIDERS, parse_fallbacks
 from .portfolio import WeightStrategy
 from .swarm import (
     DEFAULT_SPECIALISTS, ClaudeAllocator, EqualAllocator, MomentumAllocator, Swarm, build_swarm,
@@ -171,6 +171,9 @@ def _llm_args(p: argparse.ArgumentParser) -> None:
                      help="anthropic (Claude) or a free OpenAI-compatible provider; keys come from env vars")
     llm.add_argument("--llm-model", default=None,
                      help=f"model id (default: {DEFAULT_MODEL} for anthropic, else the provider's default)")
+    llm.add_argument("--llm-fallback", nargs="+", default=[], metavar="PROVIDER[=MODEL]",
+                     help="providers to try in order when the main one runs out of quota or fails, "
+                          "e.g. --llm-provider groq --llm-fallback mistral gemini")
     llm.add_argument("--llm-base-url", default=None, help="override the provider's API base URL")
     llm.add_argument("--llm-json", default="schema", choices=["schema", "object"],
                      help="non-Claude providers: strict JSON schema (default) or plain JSON mode")
@@ -227,6 +230,7 @@ def _llm_options(args) -> dict:
     options = {
         "provider": provider, "model": args.llm_model, "effort": args.llm_effort,
         "cache_dir": None if args.llm_cache.lower() == "none" else args.llm_cache,
+        "fallback_providers": llm_fallbacks(args),
     }
     if provider != "anthropic":
         options.update(base_url=getattr(args, "llm_base_url", None), json_mode=getattr(args, "llm_json", "schema"))
@@ -373,6 +377,9 @@ def llm_budget_lines(agents: Sequence[Agent]) -> list[str]:
         claude = a if isinstance(a, LLMAgent) else getattr(a, "allocator", None)
         if isinstance(claude, (LLMAgent, ClaudeAllocator)):
             who = "Claude" if claude.provider == "anthropic" else f"{claude.provider} ({claude.llm.model})"
+            backups = getattr(claude.llm, "providers", [])[1:]
+            if backups:
+                who += f", then {' then '.join(backups)} when it runs out,"
             lines.append(f"{a.name}: at most {claude.max_calls} {who} API calls; cached replies are reused for free.")
     return lines
 
@@ -382,10 +389,20 @@ def resolved_llm_model(provider: str, model: str | None) -> str | None:
     return model or (DEFAULT_MODEL if provider == "anthropic" else PROVIDERS[provider].default_model)
 
 
+def llm_fallbacks(args) -> list[tuple[str, str]]:
+    """--llm-fallback as (provider, model) pairs, models resolved; the main provider may not repeat."""
+    fallbacks = parse_fallbacks(getattr(args, "llm_fallback", None) or [])
+    provider = getattr(args, "llm_provider", "anthropic")
+    if any(p == provider for p, _ in fallbacks):
+        raise ValueError(f"--llm-fallback repeats the main provider {provider!r}")
+    return fallbacks
+
+
 def run_metadata(args) -> dict:
     """How a run was made, for the dashboard and for reproducing it."""
     provider = getattr(args, "llm_provider", "anthropic")
-    return {
+    fallbacks = llm_fallbacks(args)
+    meta = {
         "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "command": args.command,
         "interval": args.interval,
@@ -396,6 +413,9 @@ def run_metadata(args) -> dict:
         "llm_effort": args.llm_effort,
         "benchmark": (getattr(args, "benchmark", None) or "").upper() or None,
     }
+    if fallbacks:  # only when used, so older results keep their shape
+        meta["llm_fallbacks"] = [f"{p}={m}" for p, m in fallbacks]
+    return meta
 
 
 def _backtest(candles, args, start_index: int = 0) -> int:

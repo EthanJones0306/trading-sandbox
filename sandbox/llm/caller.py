@@ -76,6 +76,10 @@ class ClaudeCaller:
             request["fallbacks"] = "default"
         return request
 
+    def cached(self, system: str, prompt: str, schema: dict) -> dict | None:
+        """The saved record for this exact request, or None. Counts nothing and calls nothing."""
+        return self.cache.get(self.cache.key(self.request(system, prompt, schema)))
+
     def ask(self, system: str, prompt: str, schema: dict) -> dict | None:
         """Return {"stop_reason", "text", "model", "source"} or None when there is no usable reply.
 

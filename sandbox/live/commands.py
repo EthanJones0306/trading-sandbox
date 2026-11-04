@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 from sandbox import data
-from sandbox.cli import llm_budget_lines
+from sandbox.cli import llm_budget_lines, llm_fallbacks
 
 from .config import config_path, default_llm, list_names, load_config, new_config, save_config, utc_text, \
     validate_name
@@ -26,6 +26,9 @@ def _start(args) -> int:
         raise ValueError(f"live session {args.name!r} already exists ({path}); pass --replace to overwrite it")
     llm = {**default_llm(args.llm_provider, args.llm_model), "effort": args.llm_effort,
            "base_url": args.llm_base_url, "json_mode": args.llm_json, "cache": args.llm_cache}
+    fallbacks = llm_fallbacks(args)
+    if fallbacks:
+        llm["fallbacks"] = [list(f) for f in fallbacks]
     config = new_config(
         args.name, symbols=args.symbols, interval=args.interval, agents=args.agents, now_ms=now_ms(),
         swarm_specialists=args.swarm_specialists, cash=args.cash, fee_bps=args.fee_bps,

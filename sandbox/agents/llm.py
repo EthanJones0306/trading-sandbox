@@ -70,6 +70,7 @@ class LLMAgent(Agent):
         provider: str = "anthropic",
         base_url: str | None = None,
         json_mode: str = "schema",
+        fallback_providers: Sequence[Any] = (),
         client: Any = None,
         name: str | None = None,
     ):
@@ -85,7 +86,8 @@ class LLMAgent(Agent):
             raise ValueError(f"unknown effort {effort!r}")
         extra = {} if provider == "anthropic" else {"base_url": base_url, "json_mode": json_mode}
         llm = make_caller(provider, model=model, effort=effort, max_tokens=max_tokens,
-                          use_fallbacks=use_fallbacks, cache_dir=cache_dir, client=client, **extra)
+                          use_fallbacks=use_fallbacks, cache_dir=cache_dir, client=client,
+                          fallback_providers=fallback_providers, **extra)
         if name is None:
             # Every non-default setting goes in the name, so variants can share a leaderboard.
             parts = [llm.model.removeprefix("claude-"), f"every={decide_every}"]
@@ -99,6 +101,7 @@ class LLMAgent(Agent):
                 ("target_vol", target_vol, None), ("vol_lookback_days", vol_lookback_days, 30),
                 ("risk_parity", int(bool(risk_parity)), 0), ("risk_lookback_days", risk_lookback_days, 30),
                 ("max_drawdown", max_drawdown, None), ("cooldown_days", cooldown_days, 7),
+                ("fallback", "+".join(getattr(llm, "providers", [])[1:]), ""),
             ):
                 if value != default:
                     parts.append(f"{label}={value:g}" if isinstance(value, float) else f"{label}={value}")

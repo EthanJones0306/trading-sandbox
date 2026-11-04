@@ -235,7 +235,7 @@ APIs, with the same prompts, schema, cache, call budget and error handling:
 | `mistral` | `MISTRAL_API_KEY` | `mistral-medium-latest` | Free tier; check model names in the Mistral console |
 | `groq` | `GROQ_API_KEY` | `openai/gpt-oss-120b` | About 200k tokens a day free: fine for a weekly allocator, too tight for the daily agent |
 | `openrouter` | `OPENROUTER_API_KEY` | (none, so pass `--llm-model`) | Pick a model that supports structured outputs |
-| `ollama` | (none, runs locally) | `gpt-oss:20b` | Install Ollama, then `ollama pull gpt-oss:20b` |
+| `ollama` | (none, runs locally) | `gpt-oss:20b` | Install Ollama, then `ollama pull gpt-oss:20b` (needs ~16 GB of memory) |
 
 ```bash
 export GEMINI_API_KEY=...
@@ -243,6 +243,29 @@ export GEMINI_API_KEY=...
     --agents dual_momentum "swarm:allocator=momentum" "swarm:allocator=llm" llm \
     --llm-provider gemini --out results/gemini-jul-oct.json
 ```
+
+### Fallback providers
+
+Free tiers run out. `--llm-fallback` lists providers to use, in order, when the main one stops:
+
+```bash
+.venv/bin/python -m sandbox run --symbols BTCUSDT ETHUSDT SOLUSDT --start 2026-07-01 --end 2026-10-31 \
+    --agents "swarm:allocator=llm" llm --llm-provider groq --llm-fallback mistral gemini
+```
+
+- **When it switches:** for each decision, the next provider is asked if the current one:
+  - has stopped (quota used up, no key, a persistent error), and is skipped from then on
+  - fails this once (it is tried again at the next decision)
+  - gives no usable reply
+- **Missing keys:** a provider without a key is skipped, so you can list providers before you have their keys.
+- **Repeatable:** before calling anyone, every provider's cache is checked. A re-run repeats exactly the decisions it
+  made before, whichever provider made them.
+- **Models:** `PROVIDER=MODEL` picks a model, e.g. `--llm-fallback openrouter=vendor/model:free`. `--llm-effort` and
+  `--llm-json` apply to all of them, and `--llm-base-url` to the main one only.
+- **Names and dashboard:** agents show the chain, e.g. `Groq(openai/gpt-oss-120b,every=24,fallback=mistral+gemini)` or
+  `Swarm(groq+mistral+gemini)`. The dashboard's LLM usage card lists each provider's calls and whether it stopped.
+- **Live sessions:** `live start ... --llm-provider groq --llm-fallback mistral gemini` saves the chain, with models,
+  in the session.
 
 - **Keys:** read from the environment only, and never written to the cache, results or logs.
 - **Names:** agents are named after the provider, e.g. `Gemini(gemini-3.8-flash,every=24)` or `Swarm(groq)`.

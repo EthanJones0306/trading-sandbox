@@ -184,10 +184,17 @@ class OpenAICompatibleCaller:
             body.update(self.spec.extra_body)
         return body
 
+    def _cache_key(self, body: dict) -> str:
+        return self.cache.key({"provider": self.provider, "base_url": self.base_url, "body": body})
+
+    def cached(self, system: str, prompt: str, schema: dict) -> dict | None:
+        """The saved record for this exact request, or None. Counts nothing and calls nothing."""
+        return self.cache.get(self._cache_key(self.request(system, prompt, schema)))
+
     def ask(self, system: str, prompt: str, schema: dict) -> dict | None:
         """Return {"stop_reason", "text", "model", "source"} or None when there is no usable reply."""
         body = self.request(system, prompt, schema)
-        key = self.cache.key({"provider": self.provider, "base_url": self.base_url, "body": body})
+        key = self._cache_key(body)
         record = self.cache.get(key)
         if record is not None:
             self.cache_hits += 1
@@ -324,7 +331,32 @@ class OpenAICompatibleCaller:
 
 def make_caller(provider: str, *, model: str | None, effort: str, max_tokens: int, use_fallbacks: bool,
                 cache_dir, client: Any = None, **openai_kwargs):
-    """A ClaudeCaller for provider "anthropic", otherwise an OpenAICompatibleCaller."""
+    """A ClaudeCaller for provider "anthropic", otherwise an OpenAICompatibleCaller.
+
+    `fallback_providers` is a list of (provider, model or None) tried in order when the first provider
+    fails or runs out of quota (see FallbackCaller). They share the effort, token limit, cache
+    and JSON mode; `base_url` applies to the first provider only. `client` (tests) is passed to
+    every provider of the same kind as the first.
+    """
+    fallbacks = parse_fallbacks(openai_kwargs.pop("fallback_providers", None))
+    primary = _single_caller(provider, model=model, effort=effort, max_tokens=max_tokens,
+                             use_fallbacks=use_fallbacks, cache_dir=cache_dir, client=client, **openai_kwargs)
+    if not fallbacks:
+        return primary
+    from .fallback import FallbackCaller
+
+    json_mode = openai_kwargs.get("json_mode", "schema")
+    chain = [primary]
+    for fb_provider, fb_model in fallbacks:
+        same_kind = (fb_provider == "anthropic") == (provider == "anthropic")
+        extra = {} if fb_provider == "anthropic" else {"json_mode": json_mode}
+        chain.append(_single_caller(fb_provider, model=fb_model, effort=effort, max_tokens=max_tokens,
+                                    use_fallbacks=use_fallbacks, cache_dir=cache_dir,
+                                    client=client if same_kind else None, **extra))
+    return FallbackCaller(chain)
+
+
+def _single_caller(provider: str, *, model, effort, max_tokens, use_fallbacks, cache_dir, client, **openai_kwargs):
     if provider == "anthropic":
         from .caller import DEFAULT_MODEL, ClaudeCaller
 
@@ -332,6 +364,37 @@ def make_caller(provider: str, *, model: str | None, effort: str, max_tokens: in
                             use_fallbacks=use_fallbacks, cache_dir=cache_dir, client=client)
     return OpenAICompatibleCaller(provider=provider, model=model, effort=effort, max_tokens=max_tokens,
                                   cache_dir=cache_dir, session=client, **openai_kwargs)
+
+
+def parse_fallbacks(entries: Any) -> list[tuple[str, str | None]]:
+    """Validate fallback entries: "groq", "groq=openai/gpt-oss-120b", ["groq", None] or (provider, model).
+
+    Returns (provider, model) pairs with the model resolved to the provider's default, so a saved
+    live session never changes model. Raises ValueError for unknown providers, a provider without
+    a default model and no model given, or a provider listed twice.
+    """
+    from .caller import DEFAULT_MODEL
+
+    out: list[tuple[str, str | None]] = []
+    for entry in entries or ():
+        if isinstance(entry, str):
+            name, _, model = (x.strip() for x in entry.partition("="))
+            model = model or None
+        elif isinstance(entry, (list, tuple)) and len(entry) == 2:
+            name, model = entry
+        else:
+            raise ValueError(f"bad fallback {entry!r}: use PROVIDER or PROVIDER=MODEL")
+        if name != "anthropic" and name not in PROVIDERS:
+            raise ValueError(f"unknown fallback provider {name!r}; valid: anthropic, {', '.join(PROVIDERS)}")
+        if model is not None and (not isinstance(model, str) or not model):
+            raise ValueError(f"bad model for fallback {name!r}")
+        model = model or (DEFAULT_MODEL if name == "anthropic" else PROVIDERS[name].default_model)
+        if not model:
+            raise ValueError(f"fallback provider {name!r} needs a model: use {name}=MODEL")
+        if any(name == p for p, _ in out):
+            raise ValueError(f"fallback provider {name!r} listed twice")
+        out.append((name, model))
+    return out
 
 
 def strip_fences(text: str) -> str:

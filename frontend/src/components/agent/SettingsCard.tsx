@@ -5,7 +5,7 @@ import { fmtSetting, humanize } from "./values";
 
 const ALLOCATOR_USAGE_KEYS = new Set([
   "label", "model", "effort", "api_calls", "cache_hits", "input_tokens", "output_tokens", "est_cost_usd",
-  "served_by", "disabled", "issues", "decisions",
+  "served_by", "disabled", "issues", "decisions", "fallbacks", "by_provider",
 ]);
 
 /** Rebalancing policy, risk overlays and swarm/LLM settings, when the agent reported any. */
