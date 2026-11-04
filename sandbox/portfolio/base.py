@@ -23,6 +23,12 @@ class Context:
     portfolio: PortfolioView
     bars_per_day: float
     bar_index: int  # position of this bar in the run (0 = first bar); decisions start at bar 1
+    bars_per_year: float | None = None  # from the market's calendar when known (see `annualization`)
+
+    @property
+    def annualization(self) -> float:
+        """Bars per year: the factor that turns per-bar variance into yearly variance."""
+        return self.bars_per_year or 365 * self.bars_per_day
 
     def current_weights(self) -> dict[str, float]:
         """Share of portfolio value held in each symbol right now (0 for none)."""
@@ -54,6 +60,16 @@ class RiskOverlay(ABC):
 
     def summary(self) -> dict:
         return {}
+
+
+def make_context(market: MarketSnapshot, portfolio: PortfolioView, bar_index: int) -> Context | None:
+    """A Context using the market's calendar when it provides one, else the spacing of the last
+    two bars (None with fewer than two bars)."""
+    recent = market.history(market.symbols[0], 2)
+    if len(recent) < 2:
+        return None
+    per_day = getattr(market, "bars_per_day", None) or DAY_MS / (recent[-1].open_time - recent[-2].open_time)
+    return Context(market, portfolio, per_day, bar_index, getattr(market, "bars_per_year", None))
 
 
 def clean_weights(weights: Mapping[str, float], symbols: Sequence[str]) -> dict[str, float]:
@@ -168,7 +184,7 @@ class WeightStrategy(Agent):
         was_forced = self._was_forced
         extra_chance = first_bar or was_forced
         self._had_context = True
-        ctx = Context(market, portfolio, DAY_MS / (recent[-1].open_time - recent[-2].open_time), self._bar_index)
+        ctx = make_context(market, portfolio, self._bar_index)
         prices = {s: market.price(s) for s in market.symbols}
 
         for overlay in self.overlays:

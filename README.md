@@ -43,6 +43,32 @@ docker compose down                 # stop
 - **Settings:** every agent, swarm, risk setting and `--llm-*` option from backtests works here too. Keys come
   from `.env`.
 
+## Stocks and ETFs
+
+Daily, dividend- and split-adjusted prices come from Tiingo. That needs a free key, set as `TIINGO_API_KEY` in
+`.env`.
+
+```bash
+.venv/bin/python -m sandbox download --source tiingo --interval 1d --start 2006-01-01 --end 2026-11-04 \
+    --symbols SPY EFA EEM TLT IEF GLD DBC VNQ
+.venv/bin/python -m sandbox run --symbols SPY EFA EEM TLT IEF GLD DBC VNQ --interval 1d \
+    --start 2007-01-01 --end 2026-11-04 --warmup-days 365 --benchmark SPY --fee-bps 1 --slippage-bps 2 \
+    --agents buy_and_hold risk_parity "vol_target_trend:target_vol=0.1" "sma_trend:fast_days=50,slow_days=200" \
+    swarm "swarm:allocator=momentum" --out results/etf.json
+```
+
+- **Calendar:** it's measured from the data. Weekends and holidays don't distort lookbacks, and yearly figures
+  use about 252 trading days, not 365.
+- **Days on stock data:** strategy settings in days (lookbacks, `--warmup-days`) count **trading days**. Other
+  settings (cooldowns, the swarm's `allocate_every_days`) count calendar days.
+- **Decisions:** on daily bars, strategies and the `llm` agent decide once a day unless their spec sets
+  `rebalance_every` / `decide_every`.
+- **Benchmark:** `--benchmark SPY` compares against holding one symbol. Without it, the benchmark is an
+  equal-weight hold of all symbols.
+- **`--warmup-days`:** history before `--start` that strategies can see but don't trade. It works for crypto too.
+- **Price refreshes:** a Tiingo download refreshes each symbol's whole stored history, because adjusted prices
+  change after every dividend.
+
 ## Quick start (backtests, without Docker)
 
 ```bash

@@ -73,6 +73,7 @@ export interface RunHeader {
   live?: LiveInfo | null;
   n_agents: number;
   benchmark_return: number | null;
+  benchmark_symbol?: string | null; // e.g. "SPY"; null/absent = equal-weight hold of all symbols
   best: { name: string; total_return: number | null } | null;
 }
 

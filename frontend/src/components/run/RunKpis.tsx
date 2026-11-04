@@ -1,5 +1,5 @@
 import type { RunSummary } from "../../api";
-import { fmtNum, fmtPct, tone } from "../../lib/format";
+import { benchmarkLabel, fmtNum, fmtPct, tone } from "../../lib/format";
 import { MIN_ANNUALISE_DAYS, tooShortToAnnualise } from "../../lib/metrics";
 import { StatTile } from "../StatTile";
 
@@ -22,7 +22,7 @@ export function RunKpis({ run }: { run: RunSummary }) {
         label="Benchmark return"
         value={fmtPct(bench)}
         tone={tone(bench)}
-        note={run.benchmark ? `Equal-weight hold · Sharpe ${fmtNum(run.benchmark.sharpe)}` : "No benchmark in this file"}
+        note={run.benchmark ? `${benchmarkLabel(run.benchmark_symbol)} · Sharpe ${fmtNum(run.benchmark.sharpe)}` : "No benchmark in this file"}
       />
       <StatTile
         label="Best agent return"

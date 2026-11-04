@@ -147,6 +147,10 @@ class PortfolioView:
 class MarketSnapshot(Protocol):
     time: int  # open_time of the latest CLOSED bar
     symbols: tuple[str, ...]
+    # The market's calendar when known (None otherwise): bars in a day (24 for hourly bars,
+    # 1 for daily bars) and in a year (8760 for hourly crypto, ~252 for daily US stocks).
+    bars_per_day: float | None
+    bars_per_year: float | None
 
     def price(self, symbol: str) -> float:
         """Close of the latest closed bar."""

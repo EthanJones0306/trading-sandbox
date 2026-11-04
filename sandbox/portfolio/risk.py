@@ -49,8 +49,9 @@ def covariance(ctx: Context, symbols: Sequence[str], lookback_days: float) -> li
 
 
 def annualization(ctx: Context) -> float:
-    """Bars per year (365 trading days), the factor that turns per-bar variance into yearly variance."""
-    return 365 * ctx.bars_per_day
+    """Bars per year, the factor that turns per-bar variance into yearly variance: the market's
+    measured calendar when known (~252 daily bars for stocks), else 365 days of bars."""
+    return ctx.annualization
 
 
 def portfolio_vol(

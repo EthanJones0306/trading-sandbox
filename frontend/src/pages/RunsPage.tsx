@@ -6,7 +6,7 @@ import { LiveBadge } from "../components/Badges";
 import { EmptyState, ErrorState, Loading } from "../components/States";
 import { useAsync } from "../hooks/useAsync";
 import { useNow, usePolling } from "../hooks/usePolling";
-import { fmtBytes, fmtDate, fmtDateTime, fmtIso, fmtPct, fmtPeriod, fmtPts, tone } from "../lib/format";
+import { fmtBytes, fmtDate, fmtDateTime, fmtIso, fmtPct, fmtPeriod, fmtPts, tone, benchmarkLabel } from "../lib/format";
 import { fmtRelative, isLiveRun, liveFirst, liveInterval, liveState } from "../lib/live";
 import { LIVE_REFRESH_MS } from "../lib/polling";
 
@@ -95,7 +95,7 @@ function RunCard({ run }: { run: RunHeader }) {
           <div className="label">Benchmark</div>
           <div className={`value ${tone(run.benchmark_return)}`}>{fmtPct(run.benchmark_return)}</div>
           <div className="name">
-            {beat === null ? "equal-weight hold" : `best agent ${fmtPts(beat)}`}
+            {beat === null ? benchmarkLabel(run.benchmark_symbol).toLowerCase() : `best agent ${fmtPts(beat)}`}
           </div>
         </div>
       </div>

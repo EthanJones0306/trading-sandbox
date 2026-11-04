@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import type { AgentSummary, MetricKey, Metrics, RunSummary } from "../../api";
-import { tone } from "../../lib/format";
+import { tone, benchmarkLabel } from "../../lib/format";
 import { METRIC_COLUMNS } from "../../lib/metrics";
 import { sortBy, type SortDir } from "../../lib/sort";
 import { IssueBadge, KindBadge } from "../Badges";
@@ -29,7 +29,7 @@ export function Leaderboard({ run }: { run: RunSummary }) {
     <Card
       id="leaderboard"
       title="Leaderboard"
-      sub="Click a column to sort. The benchmark (equal-weight buy and hold) sits where it ranks."
+      sub={`Click a column to sort. The benchmark (${benchmarkLabel(run.benchmark_symbol).toLowerCase()}) sits where it ranks.`}
       flush
     >
       <div className="table-scroll" tabIndex={0} role="region" aria-labelledby="leaderboard-title">

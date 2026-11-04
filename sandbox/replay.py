@@ -18,6 +18,7 @@ from enum import Enum
 from typing import Any, Mapping, Sequence
 
 from .engine import Account, Broker
+from .data.intervals import calendar
 from .metrics import Metrics, benchmark_curve, compute_metrics
 from .types import (
     Agent,
@@ -39,13 +40,16 @@ class ReplaySnapshot:
     closed, so no future bar is reachable through it.
     """
 
-    __slots__ = ("_candles", "_index", "symbols", "time")
+    __slots__ = ("_candles", "_index", "symbols", "time", "bars_per_day", "bars_per_year")
 
-    def __init__(self, candles: Mapping[str, Sequence[Candle]], symbols: tuple[str, ...], index: int):
+    def __init__(self, candles: Mapping[str, Sequence[Candle]], symbols: tuple[str, ...], index: int,
+                 bars_per_day: float | None = None, bars_per_year: float | None = None):
         self._candles = candles
         self._index = index
         self.symbols = symbols
         self.time = candles[symbols[0]][index].open_time
+        self.bars_per_day = bars_per_day
+        self.bars_per_year = bars_per_year
 
     def _series(self, symbol: str) -> Sequence[Candle]:
         try:
@@ -88,6 +92,7 @@ class BacktestResult:
     benchmark: Metrics
     agents: list[AgentResult]
     benchmark_curve: list[tuple[int, float]] = field(default_factory=list)
+    benchmark_symbol: str | None = None  # None = equal-weight hold of every symbol
 
     def leaderboard(self) -> list[AgentResult]:
         """Agents ranked by final equity, best first."""
@@ -103,6 +108,7 @@ class BacktestResult:
             "cost": asdict(self.cost),
             "benchmark": self.benchmark.to_dict(),
             "benchmark_curve": self.benchmark_curve,
+            "benchmark_symbol": self.benchmark_symbol,
             "agents": [
                 {
                     "name": r.name,
@@ -128,8 +134,12 @@ def run_backtest(
     bars_per_year: float,
     starting_cash: float = 10_000.0,
     cost: CostModel = CostModel(),
+    benchmark: str | None = None,
+    start_index: int = 0,
 ) -> BacktestResult:
     """Replay `candles` for every agent and score them.
+
+    Bars before `start_index` are history only (visible to agents, not traded or scored).
 
     `candles` maps symbol -> bars, all with identical open_time sequences
     (use sandbox.data.load_aligned). Each agent gets its own account.
@@ -137,7 +147,10 @@ def run_backtest(
     "no orders" for that bar, so one broken agent cannot stop the run.
     """
     _validate(candles, agents, min_bars=2)
-    sim = Simulation(candles, agents, bars_per_year=bars_per_year, starting_cash=starting_cash, cost=cost)
+    if len(next(iter(candles.values()))) - start_index < 2:
+        raise ValueError("Need at least 2 bars after the warmup to run a backtest")
+    sim = Simulation(candles, agents, bars_per_year=bars_per_year, starting_cash=starting_cash, cost=cost,
+                     benchmark=benchmark, start_index=start_index)
     sim.run(decide_on_last=False)  # orders after the final bar could never fill
     return sim.result()
 
@@ -160,6 +173,7 @@ class Simulation:
         starting_cash: float = 10_000.0,
         cost: CostModel = CostModel(),
         start_index: int = 0,
+        benchmark: str | None = None,
     ):
         symbols = _validate(candles, agents, min_bars=0)
         if not 0 <= start_index <= len(candles[symbols[0]]):
@@ -171,6 +185,10 @@ class Simulation:
         self.cost = cost
         self.start_index = start_index
         self.next_index = start_index  # the next bar to process
+        self.bars_per_day: float | None = None  # measured once there are 2 bars
+        self.benchmark_symbol = benchmark
+        if benchmark is not None and benchmark not in symbols:
+            raise ValueError(f"benchmark {benchmark!r} is not one of the symbols ({', '.join(symbols)})")
         # Private copies: nothing an agent does can change the prices orders fill at.
         self._candles: dict[str, list[Candle]] = {s: list(candles[s]) for s in symbols}
         self._broker = Broker(cost)
@@ -240,10 +258,26 @@ class Simulation:
 
             if decide:
                 self._seen[k] = _reveal(self._seen[k], candles, symbols, i)
-                snapshot = ReplaySnapshot(self._seen[k], symbols, i)
+                snapshot = ReplaySnapshot(self._seen[k], symbols, i, self._bars_per_day(), self.bars_per_year)
                 orders = _call(agent.decide, errors, f"decide@{time}", snapshot, account.view(closes))
                 self._pending[k] = _check_orders(orders, errors, time)
         self.next_index += 1
+
+    def _bars_per_day(self) -> float | None:
+        """Bars per day measured from the data so far (median gap; see data.intervals.calendar).
+
+        Re-measured on every call until 50 gaps exist, so one odd early gap can't fix it for
+        the whole run; the same bars give the same answer in a backtest, live or on restart.
+        """
+        if self.bars_per_day is not None:
+            return self.bars_per_day
+        if self.n_bars < 2:
+            return None
+        times = [c.open_time for c in self._candles[self.symbols[0]][:2000]]
+        measured = calendar(times)[0]
+        if self.n_bars > 50:
+            self.bars_per_day = measured
+        return measured
 
     def run(self, decide_on_last: bool = True) -> None:
         """Process every bar not yet processed."""
@@ -272,7 +306,9 @@ class Simulation:
                 errors=list(self.errors[k]) + summary_errors,
                 extra=extra,
             ))
-        closes_by_symbol = {s: [c.close for c in self._candles[s][first:last]] for s in symbols}
+        # The benchmark holds one symbol (e.g. SPY) or, by default, every symbol equally.
+        bench_symbols = (self.benchmark_symbol,) if self.benchmark_symbol else symbols
+        closes_by_symbol = {s: [c.close for c in self._candles[s][first:last]] for s in bench_symbols}
         bench_curve = benchmark_curve(closes_by_symbol, times, self.starting_cash)
         return BacktestResult(
             benchmark_curve=bench_curve,
@@ -284,6 +320,7 @@ class Simulation:
             cost=self.cost,
             benchmark=compute_metrics(bench_curve, [], self.bars_per_year),
             agents=results,
+            benchmark_symbol=self.benchmark_symbol,
         )
 
 

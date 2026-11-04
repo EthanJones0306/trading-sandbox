@@ -27,7 +27,7 @@ from sandbox.llm import DEFAULT_MODEL, EFFORTS, make_caller, parse_allocations, 
 PROVIDER_LABELS = {"anthropic": "Claude", "gemini": "Gemini", "mistral": "Mistral", "groq": "Groq",
                    "openrouter": "OpenRouter", "ollama": "Ollama"}
 from sandbox.llm import FALLBACK_BETA, ResponseCache  # noqa: F401 (re-exported)
-from sandbox.portfolio.base import Context, build_overlays, clean_weights
+from sandbox.portfolio.base import Context, build_overlays, clean_weights, make_context
 from sandbox.portfolio.rebalance import CASH_RESERVE, rebalance_orders  # noqa: F401 (re-exported)
 from sandbox.types import Agent, Candle, MarketSnapshot, Order, PortfolioView
 
@@ -175,7 +175,6 @@ class LLMAgent(Agent):
             return []
         if ctx is None:
             return []
-        recent = market.history(market.symbols[0], 2)
 
         # The cap counts decisions whether answered from the cache or the API, so a
         # re-run with the same cache replays exactly the same decisions for free.
@@ -184,7 +183,7 @@ class LLMAgent(Agent):
                 self._budget_noted = True
                 self.llm.issues.append(f"max_calls={self.max_calls} reached; holding positions from here on")
             return []
-        bars_per_day = DAY_MS / (recent[-1].open_time - recent[-2].open_time)
+        bars_per_day = ctx.bars_per_day  # the market's calendar, so weekends don't distort it
         prompt = self._prompt(market, portfolio, bars_per_day)
         # Count the attempt before calling, so a failed call waits for the next
         # decision point instead of retrying (and spending) on every bar.
@@ -219,10 +218,7 @@ class LLMAgent(Agent):
         )
 
     def _context(self, market: MarketSnapshot, portfolio: PortfolioView) -> Context | None:
-        recent = market.history(market.symbols[0], 2)
-        if len(recent) < 2:
-            return None
-        return Context(market, portfolio, DAY_MS / (recent[-1].open_time - recent[-2].open_time), self._bar_index)
+        return make_context(market, portfolio, self._bar_index)
 
     def summary(self) -> dict:
         return {

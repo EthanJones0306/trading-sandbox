@@ -139,6 +139,7 @@ class ResultsStore:
             "live": data.get("live"),  # status block of a live session (None for backtests)
             "n_agents": len(agents),
             "benchmark_return": (data.get("benchmark") or {}).get("total_return"),
+            "benchmark_symbol": data.get("benchmark_symbol"),  # None = equal-weight hold of all symbols
             "best": {"name": best["name"], "total_return": best["metrics"].get("total_return")} if best else None,
         }
 

@@ -114,7 +114,8 @@ def test_new_session_downloads_warmup_and_writes_a_waiting_file(store, tmp_path)
     assert payload["cost"] == {"fee_bps": 10.0, "slippage_bps": 5.0, "maintenance_rate": CostModel.maintenance_rate}
     assert payload["run"] == {"created_at": "2026-01-16T00:05:00Z", "command": "live", "interval": "1h",
                               "agents": list(AGENTS), "swarm_specialists": None, "llm_provider": "anthropic",
-                              "llm_model": "claude-opus-5-5", "llm_effort": "medium"}
+                              "llm_model": "claude-opus-5-5", "llm_effort": "medium",
+                              "benchmark": None}
     live = payload["live"]
     assert set(live) == LIVE_KEYS
     assert live["status"] == "waiting" and live["message"] == "ok" and live["issues"] == []

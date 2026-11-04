@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Sequence
 
 from . import data
+from .data.intervals import calendar
 from .envfile import load_env_file
 from .agents import REGISTRY, make_agent
 from .agents.llm import DEFAULT_MODEL, LLMAgent
@@ -35,7 +36,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             load_env_file(".env")
         args = _parser().parse_args(argv)
         return args.handler(args)
-    except (ValueError, data.BinanceError, OSError, sqlite3.Error) as e:
+    except (ValueError, data.BinanceError, data.TiingoError, OSError, sqlite3.Error) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
 
@@ -44,12 +45,17 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m sandbox", description="Trading agent sandbox")
     sub = p.add_subparsers(required=True, metavar="command")
 
-    dl = sub.add_parser("download", help="Download historical candles from Binance into the local store")
+    dl = sub.add_parser("download", help="Download historical candles (Binance crypto, or Tiingo stocks/ETFs)")
     _market_args(dl)
+    dl.add_argument("--source", choices=["binance", "tiingo"], default="binance",
+                    help="binance: crypto, any interval, no key. tiingo: stocks/ETFs, daily (--interval 1d), "
+                         "dividend- and split-adjusted; needs TIINGO_API_KEY in .env")
     dl.set_defaults(handler=_cmd_download)
 
     run = sub.add_parser("run", help="Backtest agents on stored candles")
     _market_args(run)
+    run.add_argument("--warmup-days", type=float, default=0.0,
+                     help="days of history before --start that strategies can see but don't trade (default 0)")
     _run_args(run)
     run.set_defaults(handler=_cmd_run, command="run")
 
@@ -148,6 +154,8 @@ def _run_args(p: argparse.ArgumentParser) -> None:
                    help="agent specs, e.g. buy_and_hold sma_crossover:fast=10,slow=30")
     _cost_args(p)
     p.add_argument("--out", help="write full results JSON here")
+    p.add_argument("--benchmark", default=None, metavar="SYMBOL",
+                   help="benchmark = holding this one symbol (e.g. SPY); default: equal-weight hold of all symbols")
     _llm_args(p)
 
 
@@ -299,16 +307,33 @@ def build_swarm_agent(params: str, args) -> Swarm:
 def _cmd_download(args) -> int:
     start, end = _range(args)
     with data.CandleStore(args.db) as store:
-        data.download(store, args.symbols, args.interval, start, end)
+        data.download(store, args.symbols, args.interval, start, end, source=args.source)
     return 0
 
 
 def _cmd_run(args) -> int:
     start, end = _range(args)
     symbols = [s.upper() for s in args.symbols]
+    warmup = args.warmup_days
+    if not (math.isfinite(warmup) and 0 <= warmup <= 3650):
+        raise ValueError("--warmup-days must be between 0 and 3650")
+    # Load generously (stock markets close ~1/3 of calendar days), then keep exactly
+    # ceil(warmup x bars per day) bars before --start: warmup days count the same "days"
+    # the strategies' lookbacks do (trading days on stock data, calendar days on crypto).
     with data.CandleStore(args.db) as store:
-        candles = data.load_aligned(store, symbols, args.interval, start, end)
-    return _backtest(candles, args)
+        candles = data.load_aligned(store, symbols, args.interval, start - int(2 * warmup * 86_400_000) - 7 * 86_400_000, end)
+    first_series = next(iter(candles.values()))
+    start_index = next((i for i, c in enumerate(first_series) if c.open_time >= start), None)
+    if start_index is None:
+        raise ValueError("no bars on or after --start")
+    if start_index:
+        per_day = calendar([c.open_time for c in first_series])[0] if len(first_series) >= 2 else 1.0
+        keep = min(start_index, math.ceil(warmup * per_day))
+        candles = {s: series[start_index - keep:] for s, series in candles.items()}
+        start_index = keep
+    # Bars before --start are history only: strategies can look back on them, but trading
+    # and scoring start at --start, the same for every agent and the benchmark.
+    return _backtest(candles, args, start_index=start_index)
 
 
 def _cmd_demo(args) -> int:
@@ -369,20 +394,35 @@ def run_metadata(args) -> dict:
         "llm_provider": provider,
         "llm_model": resolved_llm_model(provider, args.llm_model),
         "llm_effort": args.llm_effort,
+        "benchmark": (getattr(args, "benchmark", None) or "").upper() or None,
     }
 
 
-def _backtest(candles, args) -> int:
+def _backtest(candles, args, start_index: int = 0) -> int:
     check_costs(args.cash, args.fee_bps, args.slippage_bps)
-    agents = [build_agent(spec, args) for spec in args.agents]
+    benchmark = getattr(args, "benchmark", None)
+    if benchmark is not None:
+        benchmark = next((s for s in candles if s.upper() == benchmark.upper()), benchmark.upper())
+        if benchmark not in candles:
+            raise ValueError(f"--benchmark {benchmark} must be one of --symbols ({', '.join(candles)})")
+    first = next(iter(candles.values()))
+    if len(first) - start_index < 2:
+        raise ValueError("Need at least 2 bars to run a backtest")
+    # Measured from the data: hourly crypto gives 24 bars a day and 8760 a year; daily
+    # stock bars give 1 a day and ~252 a year (weekends and holidays are closed).
+    # Measured over the scored bars only, so the warmup length can't change the scores.
+    bars_per_day, bars_per_year = calendar([c.open_time for c in first[start_index:]])
+    agents = daily_schedules([build_agent(spec, args) for spec in args.agents], args.agents, bars_per_day, args)
     for line in llm_budget_lines(agents):
         print(line)
     cost = CostModel(fee_bps=args.fee_bps, slippage_bps=args.slippage_bps)
     result = run_backtest(
         candles, agents,
-        bars_per_year=data.bars_per_year(args.interval),
+        bars_per_year=bars_per_year,
         starting_cash=args.cash,
         cost=cost,
+        benchmark=benchmark,
+        start_index=start_index,
     )
     print(format_leaderboard(result))
     for line in format_llm_usage(result):
@@ -395,6 +435,27 @@ def _backtest(candles, args) -> int:
         out.write_text(json.dumps(payload, allow_nan=False))
         print(f"\nFull results written to {out}")
     return 0
+
+
+def daily_schedules(agents: list, specs: Sequence[str], bars_per_day: float, args) -> list:
+    """Keep "decide once a day" true on any bar size.
+
+    Weight strategies (rebalance_every) and the llm agent (decide_every) default to every 24
+    bars, which is daily on hourly bars. On other bar sizes, e.g. daily stock bars, an agent
+    whose spec doesn't set it explicitly is switched to once per day of bars.
+    """
+    per_day = max(1, round(bars_per_day))
+    if per_day == 24:
+        return agents
+    out = []
+    for spec, agent in zip(specs, agents):
+        if isinstance(agent, LLMAgent) and "decide_every" not in spec:
+            key, _, params = spec.partition(":")
+            agent = build_agent(f"{key}:{params + ',' if params.strip() else ''}decide_every={per_day}", args)
+        elif isinstance(agent, WeightStrategy) and "rebalance_every" not in spec:
+            agent.policy.every = per_day
+        out.append(agent)
+    return out
 
 
 def format_llm_usage(result: BacktestResult) -> list[str]:
@@ -446,9 +507,10 @@ def format_leaderboard(result: BacktestResult) -> str:
             f"{m.n_trades:>6} {m.total_fees:>9.2f} {len(r.errors):>6}"
         )
     b = result.benchmark
+    bench_label = f"benchmark (hold {result.benchmark_symbol})" if result.benchmark_symbol else "benchmark (equal-weight hold)"
     lines.append("-" * len(header))
     lines.append(
-        f"{'':>2}  {'benchmark (equal-weight hold)':<30} {pct(b.total_return):>9} {num(b.sharpe):>7} "
+        f"{'':>2}  {bench_label:<30} {pct(b.total_return):>9} {num(b.sharpe):>7} "
         f"{b.max_drawdown * 100:>7.2f}% {'':>6} {'':>9} {'':>6}"
     )
     return "\n".join(lines)

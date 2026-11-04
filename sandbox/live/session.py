@@ -18,7 +18,7 @@ from typing import Callable, Iterator, Mapping, Sequence
 import requests
 
 from sandbox import data
-from sandbox.cli import build_agent, run_metadata
+from sandbox.cli import build_agent, daily_schedules, run_metadata
 from sandbox.replay import Simulation, _sane
 from sandbox.types import Agent, Candle, CostModel
 
@@ -39,9 +39,16 @@ def now_ms() -> int:
     return time.time_ns() // 1_000_000
 
 
+def _build_agents(config: LiveConfig) -> list[Agent]:
+    """The session's agents, with the same once-a-day schedules a backtest on this interval uses."""
+    args = config.args()
+    agents = [build_agent(spec, args) for spec in config.agents]
+    return daily_schedules(agents, config.agents, 86_400_000 / data.interval_ms(config.interval), args)
+
+
 def check_agents(config: LiveConfig) -> list[Agent]:
     """Build the session's agents once (ValueError for a bad spec or duplicate names)."""
-    agents = [build_agent(spec, config.args()) for spec in config.agents]
+    agents = _build_agents(config)
     Simulation({s: [] for s in config.symbols}, agents, bars_per_year=data.bars_per_year(config.interval))
     return agents
 
@@ -195,7 +202,7 @@ class LiveSession:
         keep = [i for i, t in enumerate(times) if self._valid(t, {s: candles[s][i] for s in c.symbols})]
         candles = {s: [series[i] for i in keep] for s, series in candles.items()}
         times = [times[i] for i in keep]
-        agents = [build_agent(spec, c.args()) for spec in c.agents]
+        agents = _build_agents(c)
         sim = Simulation(
             candles, agents, bars_per_year=data.bars_per_year(c.interval), starting_cash=c.cash,
             cost=CostModel(fee_bps=c.fee_bps, slippage_bps=c.slippage_bps),

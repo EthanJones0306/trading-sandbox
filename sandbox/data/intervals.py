@@ -1,6 +1,7 @@
 """Bar interval names, their lengths in milliseconds, and UTC date parsing."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime, timezone
 
 _MINUTE_MS = 60_000
@@ -46,3 +47,26 @@ def parse_date(s: str) -> int:
     raise ValueError(
         f"Invalid date {s!r}; expected YYYY-MM-DD, YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS (UTC)"
     )
+
+
+
+def calendar(times: Sequence[int]) -> tuple[float, float]:
+    """(bars per day, bars per year) measured from bar open times, oldest first.
+
+    Bars per day comes from the median gap between bars, so weekends and holidays don't
+    distort it: hourly bars give 24, daily bars give 1 whether or not markets close.
+    Bars per year is 365 x bars per day for an unbroken series (crypto trades around the
+    clock); a series with closures (stocks: weekends, holidays) is counted per 365-day year
+    instead, which gives about 252 for US daily bars. Needs at least 2 bars.
+    """
+    if len(times) < 2:
+        raise ValueError("need at least 2 bars to measure a calendar")
+    gaps = sorted(b - a for a, b in zip(times, times[1:]))
+    if gaps[0] <= 0:
+        raise ValueError("bar times must be strictly increasing")
+    median = gaps[(len(gaps) - 1) // 2]  # lower median: a weekend gap never sets the bar spacing
+    per_day = _DAY_MS / median
+    if gaps[0] == gaps[-1]:
+        return per_day, 365 * per_day
+    years = (times[-1] - times[0]) / _YEAR_MS
+    return per_day, (len(times) - 1) / years

@@ -158,3 +158,8 @@ export function fmtPts(x: Num, digits = 1): string {
   if (Number((x * 100).toFixed(digits)) === 0) return text;
   return (x < 0 ? MINUS : "+") + text;
 }
+
+/** How a run's benchmark is described: holding one symbol (e.g. SPY) or all symbols equally. */
+export function benchmarkLabel(symbol: string | null | undefined): string {
+  return symbol ? `Hold ${symbol}` : "Equal-weight hold";
+}
