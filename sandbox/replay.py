@@ -136,80 +136,158 @@ def run_backtest(
     An exception inside an agent is recorded in its result and treated as
     "no orders" for that bar, so one broken agent cannot stop the run.
     """
-    symbols = _validate(candles, agents)
-    # Immutable copy: nothing an agent does can change the prices orders fill at.
-    candles = {s: tuple(candles[s]) for s in symbols}
-    times = [c.open_time for c in candles[symbols[0]]]
-    n = len(times)
-    broker = Broker(cost)
+    _validate(candles, agents, min_bars=2)
+    sim = Simulation(candles, agents, bars_per_year=bars_per_year, starting_cash=starting_cash, cost=cost)
+    sim.run(decide_on_last=False)  # orders after the final bar could never fill
+    return sim.result()
 
-    accounts = [Account(a.name, starting_cash) for a in agents]
-    # Each agent's own record of closed bars; its snapshots read only from this.
-    seen: list[dict[str, list[Candle]]] = [{s: [] for s in symbols} for _ in agents]
-    curves: list[list[tuple[int, float]]] = [[] for _ in agents]
-    in_market: list[list[bool]] = [[] for _ in agents]
-    errors: list[list[str]] = [[] for _ in agents]
-    pending: list[list[Order]] = [[] for _ in agents]
 
-    for k, agent in enumerate(agents):
-        _call(agent.on_start, errors[k], "on_start", symbols)
+class Simulation:
+    """Steps every agent through bars one at a time: the engine behind backtests and live trading.
 
-    for i in range(n):
+    Bars before `start_index` are history only: agents can see them (e.g. to compute a
+    50-day average), but accounts start trading at bar `start_index`. New bars can be
+    added with `append`, so a live session advances one closed bar at a time with
+    exactly the code a backtest uses.
+    """
+
+    def __init__(
+        self,
+        candles: Mapping[str, Sequence[Candle]],
+        agents: Sequence[Agent],
+        *,
+        bars_per_year: float,
+        starting_cash: float = 10_000.0,
+        cost: CostModel = CostModel(),
+        start_index: int = 0,
+    ):
+        symbols = _validate(candles, agents, min_bars=0)
+        if not 0 <= start_index <= len(candles[symbols[0]]):
+            raise ValueError(f"start_index must be between 0 and the number of bars, got {start_index}")
+        self.symbols = symbols
+        self.agents = list(agents)
+        self.bars_per_year = bars_per_year
+        self.starting_cash = starting_cash
+        self.cost = cost
+        self.start_index = start_index
+        self.next_index = start_index  # the next bar to process
+        # Private copies: nothing an agent does can change the prices orders fill at.
+        self._candles: dict[str, list[Candle]] = {s: list(candles[s]) for s in symbols}
+        self._broker = Broker(cost)
+        n_agents = len(self.agents)
+        self.accounts = [Account(a.name, starting_cash) for a in self.agents]
+        # Each agent's own record of closed bars; its snapshots read only from this.
+        self._seen: list[dict[str, list[Candle]]] = [{s: [] for s in symbols} for _ in range(n_agents)]
+        self.curves: list[list[tuple[int, float]]] = [[] for _ in range(n_agents)]
+        self._in_market: list[list[bool]] = [[] for _ in range(n_agents)]
+        self.errors: list[list[str]] = [[] for _ in range(n_agents)]
+        self._pending: list[list[Order]] = [[] for _ in range(n_agents)]
+        for k, agent in enumerate(self.agents):
+            _call(agent.on_start, self.errors[k], "on_start", symbols)
+
+    @property
+    def n_bars(self) -> int:
+        """Bars available, including history before start_index."""
+        return len(self._candles[self.symbols[0]])
+
+    @property
+    def last_time(self) -> int | None:
+        series = self._candles[self.symbols[0]]
+        return series[-1].open_time if series else None
+
+    def append(self, bars: Mapping[str, Candle]) -> None:
+        """Add the next closed bar for every symbol (same open_time, later than the last bar)."""
+        if set(bars) != set(self.symbols):
+            raise ValueError(f"need one bar for each of {', '.join(self.symbols)}")
+        times = {c.open_time for c in bars.values()}
+        if len(times) != 1:
+            raise ValueError("bars must share one open_time")
+        (time,) = times
+        if self.last_time is not None and time <= self.last_time:
+            raise ValueError(f"bar at {time} is not after the last bar ({self.last_time})")
+        for s, c in bars.items():
+            if c.symbol != s or not _sane(c):
+                raise ValueError(f"{s} bar at {time} is invalid")
+        for s in self.symbols:
+            self._candles[s].append(bars[s])
+
+    def step(self, decide: bool = True) -> None:
+        """Process bar `next_index`: fill pending orders at its open, check liquidations,
+        mark equity at its close, then (if `decide`) collect orders for the next bar."""
+        i = self.next_index
+        if i >= self.n_bars:
+            raise IndexError("no bar left to process")
+        candles, symbols = self._candles, self.symbols
+        time = candles[symbols[0]][i].open_time
         bars = {s: candles[s][i] for s in symbols}
         closes = {s: bars[s].close for s in symbols}
 
-        for k, agent in enumerate(agents):
-            account = accounts[k]
-            for order in pending[k]:
-                result = _execute(broker, account, order, bars, times[i])
+        for k, agent in enumerate(self.agents):
+            account, errors = self.accounts[k], self.errors[k]
+            for order in self._pending[k]:
+                result = _execute(self._broker, account, order, bars, time)
                 if isinstance(result, Fill):
-                    _call(agent.on_fill, errors[k], "on_fill", result)
+                    _call(agent.on_fill, errors, "on_fill", result)
                 else:
-                    _call(agent.on_reject, errors[k], "on_reject", result)
-            pending[k] = []
+                    _call(agent.on_reject, errors, "on_reject", result)
+            self._pending[k] = []
 
-            for fill in broker.check_liquidations(account, bars, times[i]):
-                _call(agent.on_fill, errors[k], "on_fill", fill)
+            for fill in self._broker.check_liquidations(account, bars, time):
+                _call(agent.on_fill, errors, "on_fill", fill)
 
-            curves[k].append((times[i], account.equity(closes)))
-            in_market[k].append(bool(account.holdings or account.positions))
+            self.curves[k].append((time, account.equity(closes)))
+            self._in_market[k].append(bool(account.holdings or account.positions))
 
-            if i < n - 1:
-                seen[k] = _reveal(seen[k], candles, symbols, i)
-                snapshot = ReplaySnapshot(seen[k], symbols, i)
-                orders = _call(agent.decide, errors[k], f"decide@{times[i]}", snapshot, account.view(closes))
-                pending[k] = _check_orders(orders, errors[k], times[i])
+            if decide:
+                self._seen[k] = _reveal(self._seen[k], candles, symbols, i)
+                snapshot = ReplaySnapshot(self._seen[k], symbols, i)
+                orders = _call(agent.decide, errors, f"decide@{time}", snapshot, account.view(closes))
+                self._pending[k] = _check_orders(orders, errors, time)
+        self.next_index += 1
 
-    results = [
-        AgentResult(
-            name=agent.name,
-            metrics=compute_metrics(curves[k], accounts[k].fills, bars_per_year, in_market[k]),
-            equity_curve=curves[k],
-            fills=list(accounts[k].fills),
-            rejections=list(accounts[k].rejections),
-            errors=errors[k],
-            extra=_call(agent.summary, errors[k], "summary") or {},
+    def run(self, decide_on_last: bool = True) -> None:
+        """Process every bar not yet processed."""
+        while self.next_index < self.n_bars:
+            self.step(decide=decide_on_last or self.next_index < self.n_bars - 1)
+
+    def result(self) -> BacktestResult:
+        """Scores for the bars processed so far (from start_index). Needs at least one."""
+        if self.next_index <= self.start_index:
+            raise ValueError("no bars processed yet")
+        symbols, first, last = self.symbols, self.start_index, self.next_index
+        times = [c.open_time for c in self._candles[symbols[0]][first:last]]
+        results = []
+        for k, agent in enumerate(self.agents):
+            # summary() errors belong to this result only, so writing results every bar
+            # (live mode) never piles up copies of the same error.
+            summary_errors: list[str] = []
+            extra = _call(agent.summary, summary_errors, "summary") or {}
+            results.append(AgentResult(
+                name=agent.name,
+                metrics=compute_metrics(self.curves[k], self.accounts[k].fills, self.bars_per_year,
+                                        self._in_market[k]),
+                equity_curve=list(self.curves[k]),
+                fills=list(self.accounts[k].fills),
+                rejections=list(self.accounts[k].rejections),
+                errors=list(self.errors[k]) + summary_errors,
+                extra=extra,
+            ))
+        closes_by_symbol = {s: [c.close for c in self._candles[s][first:last]] for s in symbols}
+        bench_curve = benchmark_curve(closes_by_symbol, times, self.starting_cash)
+        return BacktestResult(
+            benchmark_curve=bench_curve,
+            symbols=symbols,
+            start_time=times[0],
+            end_time=times[-1],
+            n_bars=len(times),
+            starting_cash=self.starting_cash,
+            cost=self.cost,
+            benchmark=compute_metrics(bench_curve, [], self.bars_per_year),
+            agents=results,
         )
-        for k, agent in enumerate(agents)
-    ]
-    closes_by_symbol = {s: [c.close for c in candles[s]] for s in symbols}
-    bench_curve = benchmark_curve(closes_by_symbol, times, starting_cash)
-    bench = compute_metrics(bench_curve, [], bars_per_year)
-
-    return BacktestResult(
-        benchmark_curve=bench_curve,
-        symbols=symbols,
-        start_time=times[0],
-        end_time=times[-1],
-        n_bars=n,
-        starting_cash=starting_cash,
-        cost=cost,
-        benchmark=bench,
-        agents=results,
-    )
 
 
-def _validate(candles: Mapping[str, Sequence[Candle]], agents: Sequence[Agent]) -> tuple[str, ...]:
+def _validate(candles: Mapping[str, Sequence[Candle]], agents: Sequence[Agent], min_bars: int) -> tuple[str, ...]:
     if not candles:
         raise ValueError("No candles supplied")
     if not agents:
@@ -221,8 +299,8 @@ def _validate(candles: Mapping[str, Sequence[Candle]], agents: Sequence[Agent]) 
 
     symbols = tuple(candles)
     times = [c.open_time for c in candles[symbols[0]]]
-    if len(times) < 2:
-        raise ValueError("Need at least 2 bars to run a backtest")
+    if len(times) < min_bars:
+        raise ValueError(f"Need at least {min_bars} bars to run a backtest")
     if any(b <= a for a, b in zip(times, times[1:])):
         raise ValueError(f"{symbols[0]} bars must be strictly increasing in time")
     for s in symbols:

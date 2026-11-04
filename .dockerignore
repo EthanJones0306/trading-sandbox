@@ -1,0 +1,34 @@
+# Secrets: never send these to the build context.
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Local environments, caches and build output
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+*.egg-info
+frontend/node_modules
+frontend/dist
+.DS_Store
+**/.DS_Store
+
+# Data and results are bind-mounted at run time, never baked into the image
+data
+results
+api.log
+*.log
+
+# Not needed at run time
+.git
+.gitignore
+.claude
+tests
+frontend/src/**/*.test.ts
+docs
+README.md
+Dockerfile
+docker-compose.yml
+.dockerignore

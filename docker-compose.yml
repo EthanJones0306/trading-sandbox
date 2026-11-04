@@ -1,0 +1,53 @@
+# Dashboard + live runner. See docs/docker.md.
+#   docker compose up -d --build     then open http://127.0.0.1:8765
+#
+# On Linux, set SANDBOX_UID/SANDBOX_GID to your user (`id -u`, `id -g`) so the containers can
+# write into ./data and ./results; the default 1000:1000 suits most single-user machines.
+
+x-sandbox: &sandbox
+  image: trading-sandbox:local
+  build:
+    context: .
+    args:
+      APP_UID: ${SANDBOX_UID:-1000}
+      APP_GID: ${SANDBOX_GID:-1000}
+  init: true # forwards SIGTERM to Python so `docker compose down` stops promptly
+  restart: unless-stopped
+
+services:
+  dashboard:
+    <<: *sandbox
+    command: ["python", "-m", "sandbox", "serve", "--host", "0.0.0.0", "--port", "8765", "--results", "/app/results"]
+    ports:
+      - "127.0.0.1:8765:8765" # host-local only: the API has no authentication
+    volumes:
+      - ./results:/app/results:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/runs', timeout=10)"]
+      interval: 30s
+      timeout: 15s
+      start_period: 20s
+      retries: 3
+
+  live:
+    <<: *sandbox
+    command:
+      - python
+      - -m
+      - sandbox
+      - live
+      - run
+      - --all
+      - --results
+      - /app/results
+      - --db
+      - /app/data/market.db
+      - --live-dir
+      - /app/data/live
+    env_file:
+      - path: .env # API keys for LLM agents; optional
+        required: false
+    volumes:
+      - ./data:/app/data
+      - ./results:/app/results
+    stop_grace_period: 90s # the runner exits on SIGTERM after its current step; a Binance retry can take ~60s

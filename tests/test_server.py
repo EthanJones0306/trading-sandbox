@@ -139,3 +139,16 @@ def test_store_reloads_changed_files(tmp_path):
 def test_agent_kind():
     assert agent_kind({"allocations": [], "reports": []}) == "swarm"
     assert agent_kind({"api_calls": 0}) == "llm" and agent_kind({}) == "strategy"
+
+
+def test_live_status_is_passed_through_and_waiting_runs_list(tmp_path):
+    live = {"name": "main", "status": "waiting", "started_at": 1, "interval": "1h", "last_bar_time": None,
+            "next_bar_due": 2, "updated_at": 3, "bars_processed": 0, "latest_prices": {}, "message": "ok", "issues": []}
+    waiting = {"symbols": ["A"], "start_time": 1, "end_time": None, "n_bars": 0, "starting_cash": 10000.0,
+               "cost": {}, "benchmark": None, "benchmark_curve": [], "agents": [], "run": {"command": "live"}, "live": live}
+    (tmp_path / "live-main.json").write_text(json.dumps(waiting))
+    store = ResultsStore(tmp_path)
+    (row,) = store.list_runs()
+    assert row["live"] == live and row["best"] is None and row["n_agents"] == 0
+    summary = store.summary("live-main")
+    assert summary["live"] == live and summary["agents"] == [] and summary["benchmark_curve"] is None

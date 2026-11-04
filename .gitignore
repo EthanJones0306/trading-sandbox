@@ -9,3 +9,4 @@ results/*
 data/llm_cache/
 .env
 .env.*
+data/live/

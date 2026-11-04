@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import type { RunSummary } from "../../api";
-import { fmtDays, fmtInt, fmtIso, fmtMoney, fmtPct, fmtPeriod } from "../../lib/format";
+import { fmtDate, fmtDays, fmtInt, fmtIso, fmtMoney, fmtPct, fmtPeriod } from "../../lib/format";
 
 export function RunHeader({ run }: { run: RunSummary }) {
   const { cost, run: info } = run;
@@ -22,7 +22,14 @@ export function RunHeader({ run }: { run: RunSummary }) {
       <dl className="facts">
         <div>
           <dt>Period (UTC)</dt>
-          <dd>{fmtPeriod(run.start_time, run.end_time)} <span className="muted">· {fmtDays(run.start_time, run.end_time)}</span></dd>
+          <dd>
+            {run.end_time == null && run.start_time != null ? (
+              // A live session that has not processed a bar yet has no end.
+              <>From {fmtDate(run.start_time)}</>
+            ) : (
+              <>{fmtPeriod(run.start_time, run.end_time)} <span className="muted">· {fmtDays(run.start_time, run.end_time)}</span></>
+            )}
+          </dd>
         </div>
         <div>
           <dt>Symbols</dt>

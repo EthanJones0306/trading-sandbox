@@ -1016,3 +1016,116 @@ details[open] > summary {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+
+/* ---- live sessions -------------------------------------------------------- */
+
+.live-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.badge-live {
+  color: var(--status-critical);
+  background: var(--critical-wash);
+  border-color: color-mix(in srgb, var(--status-critical) 40%, transparent);
+}
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.badge-live.pulse .live-dot {
+  animation: live-pulse 1.6s ease-in-out infinite;
+}
+@keyframes live-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .badge-live.pulse .live-dot {
+    animation: none;
+  }
+}
+.badge-state {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  background: transparent;
+}
+.badge-state-running {
+  color: var(--up);
+  border-color: color-mix(in srgb, var(--status-good) 45%, transparent);
+}
+.badge-state-waiting {
+  color: var(--accent-ink);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.badge-state-error {
+  color: var(--text-primary);
+  background: var(--critical-wash);
+  border-color: color-mix(in srgb, var(--status-critical) 50%, transparent);
+}
+.badge-state-stale {
+  color: var(--text-primary);
+  background: var(--warning-wash);
+  border-color: color-mix(in srgb, var(--status-warning) 50%, transparent);
+}
+
+.run-card-live {
+  border-color: color-mix(in srgb, var(--status-critical) 28%, var(--border));
+}
+.run-live {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.run-live-text {
+  overflow-wrap: anywhere;
+}
+
+.live-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.live-title code {
+  font-size: 0.85em;
+}
+.countdown {
+  color: var(--text-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.price-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.price-chip {
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.live-message {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.issue-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}

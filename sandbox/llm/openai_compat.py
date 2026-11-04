@@ -22,7 +22,7 @@ from typing import Any, Callable
 import requests
 
 from .cache import ResponseCache
-from .caller import EFFORTS
+from .caller import EFFORTS, OFFLINE_MISS
 
 # Worth retrying a moment later. Every other 4xx will repeat on every call.
 TRANSIENT_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 529}
@@ -150,6 +150,7 @@ class OpenAICompatibleCaller:
         self._session = session
         self._sleep = sleep
         self._key: str | None = None
+        self.offline = False  # see ClaudeCaller.offline
         self.reset()
 
     def reset(self) -> None:
@@ -191,6 +192,9 @@ class OpenAICompatibleCaller:
         if record is not None:
             self.cache_hits += 1
             return self._usable(record, "cache")
+        if self.offline:  # replaying a past decision that has no saved reply: hold, as it did live
+            self.issues.append(OFFLINE_MISS)
+            return None
 
         headers = {"Content-Type": "application/json", **self._auth_header()}
         try:

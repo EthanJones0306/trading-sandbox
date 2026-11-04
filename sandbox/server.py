@@ -124,7 +124,7 @@ class ResultsStore:
     def _header(self, run_id: str, data: dict) -> dict:
         path = self._path(run_id)
         agents = data["agents"]
-        best = max(agents, key=lambda a: a["metrics"].get("final_equity") or 0, default=None)
+        best = max(agents, key=lambda a: (a.get("metrics") or {}).get("final_equity") or 0, default=None)
         return {
             "id": run_id,
             "file_size": path.stat().st_size,
@@ -136,6 +136,7 @@ class ResultsStore:
             "starting_cash": data.get("starting_cash"),
             "cost": data.get("cost"),
             "run": data.get("run"),
+            "live": data.get("live"),  # status block of a live session (None for backtests)
             "n_agents": len(agents),
             "benchmark_return": (data.get("benchmark") or {}).get("total_return"),
             "best": {"name": best["name"], "total_return": best["metrics"].get("total_return")} if best else None,

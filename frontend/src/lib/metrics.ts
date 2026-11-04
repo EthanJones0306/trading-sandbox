@@ -26,3 +26,36 @@ export const METRIC_COLUMNS: MetricColumn[] = [
   { key: "total_fees", label: "Fees", help: "Total fees paid", format: (m) => fmtMoney(m.total_fees), bestFirst: "asc" },
   { key: "final_equity", label: "Final equity", help: "Equity at the end of the run", format: (m) => fmtMoney(m.final_equity), bestFirst: "desc" },
 ];
+
+/** Below this span, yearly figures (CAGR, Sharpe, Sortino, Calmar) are extrapolations of noise:
+ * a 4-hour run can show a CAGR in the billions of percent. They are hidden until a run covers it. */
+export const MIN_ANNUALISE_DAYS = 30;
+const DAY_MS = 86_400_000;
+const ANNUALISED = ["cagr", "sharpe", "sortino", "calmar"] as const;
+
+export function tooShortToAnnualise(start: number | null | undefined, end: number | null | undefined): boolean {
+  return start == null || end == null || end - start < MIN_ANNUALISE_DAYS * DAY_MS;
+}
+
+export function withoutAnnualised(m: Metrics): Metrics {
+  const out = { ...m };
+  for (const key of ANNUALISED) out[key] = null;
+  return out;
+}
+
+/** A run summary with yearly figures blanked when the run is shorter than MIN_ANNUALISE_DAYS. */
+export function maskShortRun<T extends { start_time: number | null; end_time: number | null; benchmark: Metrics | null; agents: { metrics: Metrics }[] }>(run: T): T {
+  if (!tooShortToAnnualise(run.start_time, run.end_time)) return run;
+  return {
+    ...run,
+    benchmark: run.benchmark ? withoutAnnualised(run.benchmark) : run.benchmark,
+    agents: run.agents.map((a) => ({ ...a, metrics: withoutAnnualised(a.metrics) })),
+  };
+}
+
+/** The same for one agent's detail, judged by the span of its equity curve. */
+export function maskShortAgent<T extends { metrics: Metrics; equity_curve: [number, number][] }>(agent: T): T {
+  const curve = agent.equity_curve;
+  const short = tooShortToAnnualise(curve[0]?.[0], curve[curve.length - 1]?.[0]);
+  return short ? { ...agent, metrics: withoutAnnualised(agent.metrics) } : agent;
+}

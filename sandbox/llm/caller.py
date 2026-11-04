@@ -19,6 +19,7 @@ PRICES_PER_MTOK = {
 }
 # Errors that will repeat on every call (bad request, auth, permission, unknown model).
 PERSISTENT_STATUS = {400, 401, 403, 404}
+OFFLINE_MISS = "replay: no cached reply for this past decision; holding (as live)"
 
 
 class ClaudeCaller:
@@ -26,7 +27,8 @@ class ClaudeCaller:
 
     Errors that would repeat on every call set `disabled` and raise; callers should stop asking once it
     is set. Counters and `issues` cover the run since the last `reset()`. Tests inject a fake client
-    with `client=` or by replacing `_get_client`.
+    with `client=` or by replacing `_get_client`. With `offline` set (live sessions replaying past bars),
+    a cache miss sends nothing and returns None: no API call, no failure, never `disabled`.
     """
 
     def __init__(
@@ -47,6 +49,7 @@ class ClaudeCaller:
         self.use_fallbacks = use_fallbacks
         self.cache = ResponseCache(cache_dir)
         self._client = client
+        self.offline = False
         self.reset()
 
     def reset(self) -> None:
@@ -84,6 +87,9 @@ class ClaudeCaller:
         if record is not None:
             self.cache_hits += 1
             return self._usable(record, "cache")
+        if self.offline:  # replaying a past decision that has no saved reply: hold, as it did live
+            self.issues.append(OFFLINE_MISS)
+            return None
 
         client = self._get_client()
         try:

@@ -1,5 +1,6 @@
 import type { RunSummary } from "../../api";
 import { fmtNum, fmtPct, tone } from "../../lib/format";
+import { MIN_ANNUALISE_DAYS, tooShortToAnnualise } from "../../lib/metrics";
 import { StatTile } from "../StatTile";
 
 export function RunKpis({ run }: { run: RunSummary }) {
@@ -32,7 +33,11 @@ export function RunKpis({ run }: { run: RunSummary }) {
       <StatTile
         label="Best Sharpe"
         value={fmtNum(bestSharpe?.metrics.sharpe)}
-        note={bestSharpe ? `${bestSharpe.name} · ${fmtPct(bestSharpe.metrics.total_return)}` : "—"}
+        note={
+          tooShortToAnnualise(run.start_time, run.end_time)
+            ? `Yearly figures (Sharpe, CAGR) appear once the run covers ${MIN_ANNUALISE_DAYS} days`
+            : bestSharpe ? `${bestSharpe.name} · ${fmtPct(bestSharpe.metrics.total_return)}` : "—"
+        }
       />
       <StatTile
         label="Beating the benchmark"

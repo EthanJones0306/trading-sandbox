@@ -1,20 +1,54 @@
 # Trading Sandbox
 
-A deterministic replay sandbox for testing trading agents on historical crypto prices.
-Every agent gets its own paper account and trades the exact same price history, with fees,
-slippage and leverage liquidation, then lands on a leaderboard against an equal-weight
-buy-and-hold benchmark.
+A sandbox for testing trading agents on real crypto prices, with fake money:
+
+- **Backtests:** agents trade through past Binance price history, one hour at a time.
+- **Live paper trading:** agents trade each new hour as it closes, with real prices and simulated fills.
+
+Both use the same engine. Every agent gets its own paper account, pays fees and slippage, and lands on a
+leaderboard against an equal-weight buy-and-hold benchmark.
 
 The trading math (liquidation price, position P&L) comes from
-[crypto_data_pipeline](../crypto_data_pipeline). Here it is a pure in-memory engine,
-with no database or live API calls in the trading path.
+[crypto_data_pipeline](../crypto_data_pipeline). Here it is a pure in-memory engine.
 
-## Quick start
+## Run everything with Docker
+
+```bash
+docker compose up -d --build        # dashboard on http://127.0.0.1:8765, plus the live runner
+docker compose exec live python -m sandbox live start main --symbols BTCUSDT ETHUSDT SOLUSDT \
+    --agents buy_and_hold dual_momentum swarm "swarm:allocator=momentum" \
+    --db /app/data/market.db --live-dir /app/data/live --results /app/results
+docker compose logs -f live         # watch it trade each hour
+docker compose down                 # stop
+```
+
+[docs/docker.md](docs/docker.md) has the details: keys, where data lives, and running backtests in Docker.
+
+## Live paper trading
+
+```bash
+.venv/bin/python -m sandbox live start main --symbols BTCUSDT ETHUSDT SOLUSDT --agents buy_and_hold dual_momentum
+.venv/bin/python -m sandbox live run --all     # keeps running; Ctrl+C to stop
+.venv/bin/python -m sandbox live list
+```
+
+- **Go-live:** a session starts trading with the hour that is open when it's created. It loads 90 days of
+  history first (`--warmup-days`), so strategies have data on day one.
+- **Each hour:** when the hour closes, the runner downloads it from Binance, every agent decides, and their orders
+  fill at the next hour's open. That's exactly the same code and timing as a backtest.
+- **Results:** they go to `results/live-<name>.json` after every hour, so the dashboard shows the session updating
+  live.
+- **Restarts are free:** a restarted runner rebuilds each session by replaying its own past bars. LLM agents only use
+  their cached replies during that replay, so a restart never calls an API or changes past trades.
+- **Settings:** every agent, swarm, risk setting and `--llm-*` option from backtests works here too. Keys come
+  from `.env`.
+
+## Quick start (backtests, without Docker)
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 
-# No network needed: synthetic prices, all built-in agents
+# Offline smoke test on made-up prices (no network; mainly used by the automated tests)
 .venv/bin/python -m sandbox demo
 
 # Real data: download hourly candles from Binance's public market-data API, then backtest
@@ -77,6 +111,8 @@ Defaults: 0.10% fee per fill, 0.05% slippage, 0.4% maintenance margin. Change th
 | `sandbox/engine/` | `Account` ledger and `Broker` (fills, fees, slippage, leverage, liquidation) |
 | `sandbox/agents/` | Baselines, weight-based strategies, indicators, the Claude agent |
 | `sandbox/portfolio/` | Weight-strategy pipeline, risk overlays, rebalance rules, weights → orders |
+| `sandbox/live/` | Live paper-trading sessions and the runner that advances them each hour |
+| `Dockerfile`, `docker-compose.yml` | Dashboard and live-runner containers |
 | `sandbox/metrics.py` | Return, CAGR, Sharpe, Sortino, max drawdown, win rate, exposure, benchmark |
 | `sandbox/replay.py` | The runner that steps every agent through history |
 | `sandbox/cli.py` | `python -m sandbox {download,run,demo,agents}` |

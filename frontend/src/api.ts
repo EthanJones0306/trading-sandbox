@@ -1,3 +1,4 @@
+import { maskShortAgent, maskShortRun } from "./lib/metrics";
 // Typed client for the read-only sandbox API (sandbox/server.py).
 
 /** [time (ms epoch, bar open), equity] pairs, in time order. */
@@ -39,6 +40,24 @@ export interface RunInfo {
   llm_effort: string | null;
 }
 
+export type LiveStatus = "waiting" | "running" | "error";
+
+/** Status block of a live session (`results/live-<name>.json`), written by `python -m sandbox live run`. */
+export interface LiveInfo {
+  name: string;
+  status: LiveStatus | string;
+  /** All times are ms since the epoch. */
+  started_at: number | null;
+  interval: string | null;
+  last_bar_time: number | null;
+  next_bar_due: number | null;
+  updated_at: number | null;
+  bars_processed: number | null;
+  latest_prices: Record<string, number> | null;
+  message: string | null;
+  issues: string[] | null;
+}
+
 export interface RunHeader {
   id: string;
   file_size: number;
@@ -50,6 +69,8 @@ export interface RunHeader {
   starting_cash: number | null;
   cost: CostModel | null;
   run: RunInfo | null;
+  /** Present (non-null) for live sessions only. */
+  live?: LiveInfo | null;
   n_agents: number;
   benchmark_return: number | null;
   best: { name: string; total_return: number | null } | null;
@@ -240,17 +261,24 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
 
 const enc = encodeURIComponent;
 
-// Run summaries are a few MB and do not change while a page is open, so they are shared
-// between the run view and its agent views. A failed request is not kept.
+// Run summaries are a few MB and backtests do not change while a page is open, so they are
+// shared between the run view and its agent views. A failed request is not kept.
+// Live runs change every bar: `{ fresh: true }` refetches and replaces the cached entry only
+// once the new copy has arrived, so other views never see a gap.
 const summaries = new Map<string, Promise<RunSummary>>();
 
 export const api = {
   runs: (signal?: AbortSignal) => getJson<RunHeader[]>("/api/runs", signal),
 
-  run(id: string): Promise<RunSummary> {
+  run(id: string, { fresh = false }: { fresh?: boolean } = {}): Promise<RunSummary> {
+    if (fresh) {
+      const next = getJson<RunSummary>(`/api/runs/${enc(id)}`).then(maskShortRun);
+      next.then(() => summaries.set(id, next), () => {});
+      return next;
+    }
     let pending = summaries.get(id);
     if (!pending) {
-      pending = getJson<RunSummary>(`/api/runs/${enc(id)}`);
+      pending = getJson<RunSummary>(`/api/runs/${enc(id)}`).then(maskShortRun);
       pending.catch(() => summaries.delete(id));
       summaries.set(id, pending);
     }
@@ -258,5 +286,5 @@ export const api = {
   },
 
   agent: (id: string, index: number, offset: number, limit: number, signal?: AbortSignal) =>
-    getJson<AgentDetail>(`/api/runs/${enc(id)}/agents/${index}?offset=${offset}&limit=${limit}`, signal),
+    getJson<AgentDetail>(`/api/runs/${enc(id)}/agents/${index}?offset=${offset}&limit=${limit}`, signal).then(maskShortAgent),
 };

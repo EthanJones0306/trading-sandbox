@@ -1,4 +1,4 @@
-"""Command line: python -m sandbox {download,run,demo,agents}."""
+"""Command line: python -m sandbox {download,run,demo,agents,serve,live}."""
 from __future__ import annotations
 
 import argparse
@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Sequence
 
 from . import data
+from .envfile import load_env_file
 from .agents import REGISTRY, make_agent
 from .agents.llm import DEFAULT_MODEL, LLMAgent
 from .llm import PROVIDERS
@@ -23,11 +24,16 @@ from .types import Agent, CostModel
 
 DEFAULT_DB = "data/market.db"
 DEFAULT_LLM_CACHE = "data/llm_cache"
+DEFAULT_LIVE_DIR = "data/live"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    """Run a command. From the real command line (argv None) a ./.env file is loaded first;
+    variables already in the environment win."""
     try:
+        if argv is None:
+            load_env_file(".env")
+        args = _parser().parse_args(argv)
         return args.handler(args)
     except (ValueError, data.BinanceError, OSError, sqlite3.Error) as e:
         print(f"error: {e}", file=sys.stderr)
@@ -63,7 +69,52 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
     serve.set_defaults(handler=_cmd_serve)
+    _live_parser(sub)
     return p
+
+
+def _live_parser(sub) -> None:
+    live = sub.add_parser("live", help="Paper-trade agents on live Binance bars")
+    cmds = live.add_subparsers(required=True, metavar="live_command")
+
+    start = cmds.add_parser("start", help="Create a live session (does not start the runner)")
+    start.add_argument("name", help="session name: lowercase letters, digits, '-' and '_'")
+    start.add_argument("--symbols", nargs="+", required=True, help="e.g. BTCUSDT ETHUSDT")
+    start.add_argument("--agents", nargs="+", required=True,
+                       help="agent specs, e.g. buy_and_hold sma_crossover:fast=10,slow=30")
+    start.add_argument("--interval", default="1h", help=f"one of {', '.join(data.INTERVAL_MS)}")
+    _cost_args(start)
+    start.add_argument("--warmup-days", type=float, default=90.0,
+                       help="days of history agents can see before go-live (default 90)")
+    _llm_args(start)
+    start.add_argument("--replace", action="store_true", help="overwrite an existing session of this name")
+    _live_paths(start, db=True)
+    start.set_defaults(handler=_cmd_live, live_command="start")
+
+    run = cmds.add_parser("run", help="Run live sessions: replay since go-live, then trade each new closed bar")
+    run.add_argument("names", nargs="*", help="sessions to run (or --all)")
+    run.add_argument("--all", action="store_true", help="every session, including ones created later")
+    run.add_argument("--once", action="store_true", help="catch up to the latest closed bar and exit")
+    run.add_argument("--poll-seconds", type=float, default=30.0, help="longest wait between checks (default 30)")
+    _live_paths(run, db=True)
+    run.set_defaults(handler=_cmd_live, live_command="run")
+
+    ls = cmds.add_parser("list", help="List live sessions and how they are doing")
+    _live_paths(ls, db=False)
+    ls.set_defaults(handler=_cmd_live, live_command="list")
+
+
+def _live_paths(p: argparse.ArgumentParser, db: bool) -> None:
+    if db:
+        p.add_argument("--db", default=DEFAULT_DB, help=f"candle store path (default {DEFAULT_DB})")
+    p.add_argument("--live-dir", default=DEFAULT_LIVE_DIR, help=f"session configs (default {DEFAULT_LIVE_DIR})")
+    p.add_argument("--results", default="results", help="results directory (default results)")
+
+
+def _cmd_live(args) -> int:
+    from .live import commands  # the live package imports this module, so import it late
+
+    return commands.run(args)
 
 
 def _cmd_serve(args) -> int:
@@ -95,10 +146,18 @@ def _market_args(p: argparse.ArgumentParser) -> None:
 def _run_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--agents", nargs="+", default=list(REGISTRY),
                    help="agent specs, e.g. buy_and_hold sma_crossover:fast=10,slow=30")
+    _cost_args(p)
+    p.add_argument("--out", help="write full results JSON here")
+    _llm_args(p)
+
+
+def _cost_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--cash", type=float, default=10_000.0)
     p.add_argument("--fee-bps", type=float, default=CostModel.fee_bps)
     p.add_argument("--slippage-bps", type=float, default=CostModel.slippage_bps)
-    p.add_argument("--out", help="write full results JSON here")
+
+
+def _llm_args(p: argparse.ArgumentParser) -> None:
     llm = p.add_argument_group("LLM agent and allocator (agent spec 'llm', e.g. llm:decide_every=24,max_calls=100)")
     llm.add_argument("--llm-provider", default="anthropic", choices=["anthropic", *PROVIDERS],
                      help="anthropic (Claude) or a free OpenAI-compatible provider; keys come from env vars")
@@ -272,19 +331,52 @@ def _range(args) -> tuple[int, int]:
     return start, end
 
 
-def _backtest(candles, args) -> int:
-    if not all(math.isfinite(x) for x in (args.cash, args.fee_bps, args.slippage_bps)):
+def check_costs(cash: float, fee_bps: float, slippage_bps: float) -> None:
+    """Raise ValueError unless cash > 0 and both costs are in [0, 10000) bps."""
+    if not all(math.isfinite(x) for x in (cash, fee_bps, slippage_bps)):
         raise ValueError("--cash, --fee-bps and --slippage-bps must be finite numbers")
-    if args.cash <= 0:
+    if cash <= 0:
         raise ValueError("--cash must be > 0")
-    if not (0 <= args.fee_bps < 10_000 and 0 <= args.slippage_bps < 10_000):
+    if not (0 <= fee_bps < 10_000 and 0 <= slippage_bps < 10_000):
         raise ValueError("--fee-bps and --slippage-bps must be between 0 and 10000")
-    agents = [build_agent(spec, args) for spec in args.agents]
+
+
+def llm_budget_lines(agents: Sequence[Agent]) -> list[str]:
+    """One line per LLM agent or LLM-allocated swarm: its call budget."""
+    lines = []
     for a in agents:
         claude = a if isinstance(a, LLMAgent) else getattr(a, "allocator", None)
         if isinstance(claude, (LLMAgent, ClaudeAllocator)):
             who = "Claude" if claude.provider == "anthropic" else f"{claude.provider} ({claude.llm.model})"
-            print(f"{a.name}: at most {claude.max_calls} {who} API calls; cached replies are reused for free.")
+            lines.append(f"{a.name}: at most {claude.max_calls} {who} API calls; cached replies are reused for free.")
+    return lines
+
+
+def resolved_llm_model(provider: str, model: str | None) -> str | None:
+    """The model a run uses: the one given, else the provider's default (None if it has none)."""
+    return model or (DEFAULT_MODEL if provider == "anthropic" else PROVIDERS[provider].default_model)
+
+
+def run_metadata(args) -> dict:
+    """How a run was made, for the dashboard and for reproducing it."""
+    provider = getattr(args, "llm_provider", "anthropic")
+    return {
+        "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "command": args.command,
+        "interval": args.interval,
+        "agents": list(args.agents),
+        "swarm_specialists": getattr(args, "swarm_specialists", None),
+        "llm_provider": provider,
+        "llm_model": resolved_llm_model(provider, args.llm_model),
+        "llm_effort": args.llm_effort,
+    }
+
+
+def _backtest(candles, args) -> int:
+    check_costs(args.cash, args.fee_bps, args.slippage_bps)
+    agents = [build_agent(spec, args) for spec in args.agents]
+    for line in llm_budget_lines(agents):
+        print(line)
     cost = CostModel(fee_bps=args.fee_bps, slippage_bps=args.slippage_bps)
     result = run_backtest(
         candles, agents,
@@ -299,17 +391,7 @@ def _backtest(candles, args) -> int:
         out = Path(args.out)
         out.parent.mkdir(parents=True, exist_ok=True)
         payload = result.to_dict()
-        payload["run"] = {  # how this run was made, for the dashboard and for reproducing it
-            "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "command": args.command,
-            "interval": args.interval,
-            "agents": list(args.agents),
-            "swarm_specialists": getattr(args, "swarm_specialists", None),
-            "llm_provider": getattr(args, "llm_provider", "anthropic"),
-            "llm_model": args.llm_model or (DEFAULT_MODEL if getattr(args, "llm_provider", "anthropic") == "anthropic"
-                                            else PROVIDERS[args.llm_provider].default_model),
-            "llm_effort": args.llm_effort,
-        }
+        payload["run"] = run_metadata(args)
         out.write_text(json.dumps(payload, allow_nan=False))
         print(f"\nFull results written to {out}")
     return 0
