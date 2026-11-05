@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import type { RunSummary } from "../../api";
-import { fmtDate, fmtDays, fmtInt, fmtIso, fmtMoney, fmtPct, fmtPeriod } from "../../lib/format";
+import { fmtDate, fmtDays, fmtInt, fmtIso, fmtMoney, fmtPct, fmtPeriod, fmtSymbols } from "../../lib/format";
 
 export function RunHeader({ run }: { run: RunSummary }) {
   const { cost, run: info } = run;
@@ -33,7 +33,7 @@ export function RunHeader({ run }: { run: RunSummary }) {
         </div>
         <div>
           <dt>Symbols</dt>
-          <dd>{run.symbols?.join(", ") ?? "—"}</dd>
+          <dd title={run.symbols?.join(", ")}>{fmtSymbols(run.symbols)}</dd>
         </div>
         <div>
           <dt>Bars</dt>

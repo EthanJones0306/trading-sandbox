@@ -35,8 +35,11 @@ class RSIReversion(WeightStrategy):
             closes = recent_daily_closes(ctx.market, symbol, ctx.bars_per_day, self.period_days + 1)
             value = rsi(closes, self.period_days)
             if value is None:
-                return None
+                continue  # not enough history yet (e.g. listed recently): skip it
             values[symbol] = value
+        if not values:
+            return None
+        self._entered &= set(values)  # forget symbols that left the market
         for symbol, value in values.items():
             if value < self.entry:
                 self._entered.add(symbol)

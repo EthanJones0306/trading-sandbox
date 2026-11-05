@@ -69,6 +69,63 @@ Daily, dividend- and split-adjusted prices come from Tiingo. That needs a free k
 - **Price refreshes:** a Tiingo download refreshes each symbol's whole stored history, because adjusted prices
   change after every dividend.
 
+## Wide crypto universe, market research and new strategies
+
+Coins list and delist at different times, so `--universe` runs them on one clock. This example uses 44 coins of
+daily data since 2017, including coins that later collapsed or were delisted (LUNA, FTT, XMR, WAVES, MATIC), so
+the test isn't only today's survivors:
+
+```bash
+COINS="BTCUSDT ETHUSDT BNBUSDT XRPUSDT ADAUSDT SOLUSDT DOGEUSDT TRXUSDT DOTUSDT AVAXUSDT LINKUSDT LTCUSDT BCHUSDT \
+  MATICUSDT POLUSDT XLMUSDT ATOMUSDT ETCUSDT XMRUSDT EOSUSDT LUNAUSDT FTTUSDT UNIUSDT FILUSDT NEARUSDT ALGOUSDT \
+  VETUSDT ICPUSDT TONUSDT SHIBUSDT APTUSDT SUIUSDT XTZUSDT NEOUSDT IOTAUSDT DASHUSDT ZECUSDT WAVESUSDT THETAUSDT \
+  AAVEUSDT HBARUSDT ARBUSDT OPUSDT PEPEUSDT"
+.venv/bin/python -m sandbox download --symbols $COINS --interval 1d --start 2017-08-01 --end 2026-11-05
+.venv/bin/python -m sandbox run --universe --symbols $COINS --interval 1d --start 2018-07-01 --end 2026-11-05 \
+    --warmup-days 300 --split 2023-01-01 \
+    --agents buy_and_hold btc_regime alt_season xs_momentum breakout "breakout:regime_days=200" \
+    swarm "swarm:allocator=momentum" --swarm-specialists btc_regime alt_season xs_momentum breakout dual_momentum \
+    --out results/crypto-universe-2018-2026.json
+```
+
+**How the universe works:**
+- **The first symbol** (BTCUSDT, or SPY for stocks) sets the clock. It is the *anchor* for the market-wide
+  strategies, and it is the default benchmark.
+- **Joining:** a coin appears to agents `--min-history-days` (default 30) after its first bar. Its history starts at
+  its listing.
+- **Leaving:** after a coin's last bar, anything still held in it is sold at its last close. A gap of more than 7
+  days ends a coin's life, since what follows is usually a different token re-using the ticker (`LUNAUSDT` after
+  2022).
+- **Orders:** an order for a coin that isn't trading is rejected.
+- **Liquidity:** the new strategies only pick from the `universe_size` (default 20) most traded coins at each point
+  in time, judged from past dollar volume, so the universe isn't chosen with hindsight.
+
+**The researcher (`sandbox/research`):** a shared market briefing computed from closed bars with plain math. It's
+free, instant and repeatable, and covers:
+- the anchor's trend against its 200-day average, plus its 30-day return and volatility
+- breadth: the share of assets above their 50- and 200-day averages
+- rotation: the share of the other assets beating the anchor over 90 days, crypto's "altcoin season" measure
+- a regime label: `risk_off`, `anchor_led` or `broad`
+
+**Strategies that use it:**
+
+| Agent | Rule |
+|---|---|
+| `btc_regime` | While Bitcoin is above its 200-day average: half in Bitcoin, the rest in up to 3 altcoins in an uptrend. Otherwise cash. |
+| `alt_season` | When at least half the altcoins beat Bitcoin over 90 days, hold the 5 strongest. Otherwise hold Bitcoin. Cash while Bitcoin is below its 200-day average. |
+| `xs_momentum` | Every 7 days, hold the 5 best 28-day performers, weighted by 1 / volatility. Positive returns only. |
+| `breakout` | Buy a new 20-day high, sell a new 10-day low, up to 5 positions. |
+
+**Using it elsewhere:**
+- **Regime filter:** `regime_days=200` adds a cash switch to any weight strategy or swarm, e.g.
+  `"xs_momentum:regime_days=200"`.
+- **AI agents:** `brief=1` adds the briefing to the AI agent's prompt (`"llm:brief=1"`) or the swarm's AI picker's
+  (`"swarm:allocator=llm,brief=1"`). It's off by default, so earlier prompts and cached replies are unchanged.
+
+**Out-of-sample testing:** `--split DATE` also scores the periods before and after that date separately. It prints
+an extra table, and the dashboard shows it as "In-sample vs out-of-sample". Choose settings by looking only at the
+first period, then judge them on the second.
+
 ## Quick start (backtests, without Docker)
 
 ```bash

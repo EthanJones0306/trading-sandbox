@@ -163,3 +163,10 @@ export function fmtPts(x: Num, digits = 1): string {
 export function benchmarkLabel(symbol: string | null | undefined): string {
   return symbol ? `Hold ${symbol}` : "Equal-weight hold";
 }
+
+/** A symbol list, shortened for wide universes: "BTCUSDT, ETHUSDT, … +40 more". */
+export function fmtSymbols(symbols: string[] | null | undefined, max = 6): string {
+  if (!symbols?.length) return "—";
+  if (symbols.length <= max) return symbols.join(", ");
+  return `${symbols.slice(0, max).join(", ")} … +${symbols.length - max} more`;
+}

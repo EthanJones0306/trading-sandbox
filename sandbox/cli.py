@@ -56,6 +56,11 @@ def _parser() -> argparse.ArgumentParser:
     _market_args(run)
     run.add_argument("--warmup-days", type=float, default=0.0,
                      help="days of history before --start that strategies can see but don't trade (default 0)")
+    run.add_argument("--universe", action="store_true",
+                     help="symbols may list and delist at different times (e.g. 30 coins since 2018): the first "
+                          "symbol sets the clock and is the anchor and default benchmark; others join when listed")
+    run.add_argument("--min-history-days", type=float, default=30.0,
+                     help="with --universe: days a symbol must have traded before agents see it (default 30)")
     _run_args(run)
     run.set_defaults(handler=_cmd_run, command="run")
 
@@ -154,6 +159,8 @@ def _run_args(p: argparse.ArgumentParser) -> None:
                    help="agent specs, e.g. buy_and_hold sma_crossover:fast=10,slow=30")
     _cost_args(p)
     p.add_argument("--out", help="write full results JSON here")
+    p.add_argument("--split", default=None, metavar="DATE",
+                   help="also score before and from this date separately (in-sample / out-of-sample)")
     p.add_argument("--benchmark", default=None, metavar="SYMBOL",
                    help="benchmark = holding this one symbol (e.g. SPY); default: equal-weight hold of all symbols")
     _llm_args(p)
@@ -200,6 +207,7 @@ LLM_PARAMS = {
     "risk_lookback_days": lambda v: _finite(float(v)),
     "max_drawdown": lambda v: _finite(float(v)),
     "cooldown_days": lambda v: _finite(float(v)),
+    "brief": lambda v: {"1": True, "0": False, "true": True, "false": False}[v.lower()],
 }
 
 
@@ -265,6 +273,8 @@ SWARM_PARAMS = {
     "max_specialist": lambda v: _finite(float(v)),
     "top_k": _int,          # momentum allocator
     "max_calls": _int,      # claude allocator
+    "brief": LLM_PARAMS["brief"],  # llm allocator: add the market research briefing to its prompt
+    "regime_days": _int,
     "rebalance_every": _int,
     "min_trade": lambda v: _finite(float(v)),
     "max_turnover": lambda v: _finite(float(v)),
@@ -278,6 +288,9 @@ def build_swarm_agent(params: str, args) -> Swarm:
     kwargs = _parse_params(params, SWARM_PARAMS, "swarm")
     kind = kwargs.pop("allocator", "equal")
     top_k, max_calls = kwargs.pop("top_k", None), kwargs.pop("max_calls", None)
+    brief = kwargs.pop("brief", None)
+    if brief is not None and kind != "llm":
+        raise ValueError("brief only applies to allocator=llm")
     if top_k is not None and kind != "momentum":
         raise ValueError("top_k only applies to allocator=momentum")
     if max_calls is not None and kind != "llm":
@@ -286,13 +299,14 @@ def build_swarm_agent(params: str, args) -> Swarm:
         allocator = ClaudeAllocator(
             fee_bps=args.fee_bps, slippage_bps=args.slippage_bps, **_llm_options(args),
             **({} if max_calls is None else {"max_calls": max_calls}),
+            brief=bool(brief),
         )
         kind = allocator.label  # "claude" or the provider, e.g. "gemini"
     elif kind == "momentum":
         allocator = MomentumAllocator(**({} if top_k is None else {"top_k": top_k}))
     else:
         allocator = EqualAllocator()
-    shown = {"top_k": top_k, "max_calls": max_calls, **kwargs}
+    shown = {"top_k": top_k, "max_calls": max_calls, "brief": int(brief) if brief else None, **kwargs}
     parts = [kind] + [f"{k}={v:g}" if isinstance(v, float) else f"{k}={v}" for k, v in shown.items() if v is not None]
     cost_rate = (args.fee_bps + args.slippage_bps) / 10_000
     if cost_rate >= 0.5:  # shadow books need a full switch (2x value traded) to cost less than everything
@@ -324,8 +338,15 @@ def _cmd_run(args) -> int:
     # Load generously (stock markets close ~1/3 of calendar days), then keep exactly
     # ceil(warmup x bars per day) bars before --start: warmup days count the same "days"
     # the strategies' lookbacks do (trading days on stock data, calendar days on crypto).
+    load_from = start - int(2 * warmup * 86_400_000) - 7 * 86_400_000
+    listed = None
     with data.CandleStore(args.db) as store:
-        candles = data.load_aligned(store, symbols, args.interval, start - int(2 * warmup * 86_400_000) - 7 * 86_400_000, end)
+        if getattr(args, "universe", False):
+            candles, listed, notes = data.load_universe(store, symbols, args.interval, load_from, end)
+            for note in notes:
+                print(f"universe: {note}")
+        else:
+            candles = data.load_aligned(store, symbols, args.interval, load_from, end)
     first_series = next(iter(candles.values()))
     start_index = next((i for i, c in enumerate(first_series) if c.open_time >= start), None)
     if start_index is None:
@@ -334,10 +355,25 @@ def _cmd_run(args) -> int:
         per_day = calendar([c.open_time for c in first_series])[0] if len(first_series) >= 2 else 1.0
         keep = min(start_index, math.ceil(warmup * per_day))
         candles = {s: series[start_index - keep:] for s, series in candles.items()}
+        if listed is not None:
+            listed = {s: mask[start_index - keep:] for s, mask in listed.items()}
+            # A symbol whose life ended before the kept history has nothing left to show.
+            gone = [s for s, mask in listed.items() if not any(mask)]
+            for s in gone:
+                print(f"universe: {s}: stopped trading before the run, left out")
+                del candles[s], listed[s]
         start_index = keep
+    min_history_bars = 0
+    if listed is not None:
+        days = args.min_history_days
+        if not (math.isfinite(days) and 0 <= days <= 3650):
+            raise ValueError("--min-history-days must be between 0 and 3650")
+        first_series = next(iter(candles.values()))
+        per_day = calendar([c.open_time for c in first_series])[0] if len(first_series) >= 2 else 1.0
+        min_history_bars = math.ceil(days * per_day)
     # Bars before --start are history only: strategies can look back on them, but trading
     # and scoring start at --start, the same for every agent and the benchmark.
-    return _backtest(candles, args, start_index=start_index)
+    return _backtest(candles, args, start_index=start_index, listed=listed, min_history_bars=min_history_bars)
 
 
 def _cmd_demo(args) -> int:
@@ -413,12 +449,16 @@ def run_metadata(args) -> dict:
         "llm_effort": args.llm_effort,
         "benchmark": (getattr(args, "benchmark", None) or "").upper() or None,
     }
+    if getattr(args, "universe", False):
+        meta["universe"] = {"min_history_days": args.min_history_days}
+    if getattr(args, "split", None):
+        meta["split"] = args.split
     if fallbacks:  # only when used, so older results keep their shape
         meta["llm_fallbacks"] = [f"{p}={m}" for p, m in fallbacks]
     return meta
 
 
-def _backtest(candles, args, start_index: int = 0) -> int:
+def _backtest(candles, args, start_index: int = 0, listed=None, min_history_bars: int = 0) -> int:
     check_costs(args.cash, args.fee_bps, args.slippage_bps)
     benchmark = getattr(args, "benchmark", None)
     if benchmark is not None:
@@ -436,6 +476,9 @@ def _backtest(candles, args, start_index: int = 0) -> int:
     for line in llm_budget_lines(agents):
         print(line)
     cost = CostModel(fee_bps=args.fee_bps, slippage_bps=args.slippage_bps)
+    split_time = data.parse_date(args.split) if getattr(args, "split", None) else None
+    if split_time is not None and not first[start_index].open_time < split_time <= first[-1].open_time:
+        raise ValueError("--split must fall inside the scored period (after its first bar, up to its last)")
     result = run_backtest(
         candles, agents,
         bars_per_year=bars_per_year,
@@ -443,8 +486,14 @@ def _backtest(candles, args, start_index: int = 0) -> int:
         cost=cost,
         benchmark=benchmark,
         start_index=start_index,
+        listed=listed,
+        min_history_bars=min_history_bars,
+        split_time=split_time,
     )
     print(format_leaderboard(result))
+    if result.segments is not None:
+        print()
+        print(format_segments(result))
     for line in format_llm_usage(result):
         print(line)
     if args.out:
@@ -499,6 +548,37 @@ def format_llm_usage(result: BacktestResult) -> list[str]:
         if r.errors:
             lines.append(f"  {len(r.errors)} error(s), first: {r.errors[0].splitlines()[-1]}")
     return lines
+
+
+def format_segments(result: BacktestResult) -> str:
+    """In-sample vs out-of-sample: yearly growth, Sharpe and worst fall, ranked by out-of-sample Sharpe."""
+    seg = result.segments
+
+    def day(ms):
+        return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
+
+    def cols(m):
+        if m is None:
+            return f"{'-':>8} {'-':>6} {'-':>7}"
+        cagr = "-" if m.get("cagr") is None else f"{m['cagr'] * 100:+.1f}%"
+        sharpe = "-" if m.get("sharpe") is None else f"{m['sharpe']:.2f}"
+        return f"{cagr:>8} {sharpe:>6} {m['max_drawdown'] * 100:>6.1f}%"
+
+    ins, out = seg["in_sample"], seg["out_of_sample"]
+    title = (f"In-sample {day(ins['start_time'])} to {day(ins['end_time'])} | out-of-sample "
+             f"{day(seg['split_time'])} to {day(out['end_time'])}" if ins and out else "Split")
+    header = f"{'agent':<34} {'in: /yr':>8} {'sharpe':>6} {'max dd':>7}   {'out: /yr':>8} {'sharpe':>6} {'max dd':>7}"
+    names = [r.name for r in result.agents]
+    sharpe_out = {n: ((out or {}).get("agents", {}).get(n) or {}).get("sharpe") for n in names}
+    ranked = sorted(names, key=lambda n: -(sharpe_out[n] if sharpe_out[n] is not None else -1e9))
+    lines = [title, "", header, "-" * len(header)]
+    for n in ranked:
+        lines.append(f"{n[:34]:<34} {cols((ins or {}).get('agents', {}).get(n))}   "
+                     f"{cols((out or {}).get('agents', {}).get(n))}")
+    label = f"benchmark (hold {result.benchmark_symbol})" if result.benchmark_symbol else "benchmark (equal-weight)"
+    lines.append("-" * len(header))
+    lines.append(f"{label[:34]:<34} {cols((ins or {}).get('benchmark'))}   {cols((out or {}).get('benchmark'))}")
+    return "\n".join(lines)
 
 
 def format_leaderboard(result: BacktestResult) -> str:

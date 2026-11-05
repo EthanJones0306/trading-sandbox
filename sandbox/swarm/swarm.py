@@ -91,6 +91,8 @@ class Swarm(WeightStrategy):
                 parts.append(f"total exposure is scaled toward {o.target_vol * 100:g}% yearly volatility")
             elif name == "PositionCap":
                 parts.append(f"no asset above {o.max_weight * 100:g}% of the portfolio")
+            elif name == "RegimeFilter":
+                parts.append(f"the portfolio holds cash while the first asset is below its {o.trend_days}-day average")
             elif name == "DrawdownBreaker":
                 days = o.cooldown_days
                 parts.append(f"after a {o.max_drawdown * 100:g}% drawdown the portfolio goes to cash for "
@@ -153,7 +155,10 @@ class Swarm(WeightStrategy):
         if now == self._last_time:
             return
         wanted = [self._specialist_targets(s, ctx) for s in self.specialists]
-        prices = {s: ctx.market.price(s) for s in ctx.market.symbols}
+        # Also price what books still hold in symbols that just left the market (a delisting),
+        # so they are marked at their last price and sold.
+        held = {s for book in self.books for s, w in book.weights.items() if w}
+        prices = {s: ctx.market.price(s) for s in (*ctx.market.symbols, *sorted(held - set(ctx.market.symbols)))}
         for k, (book, weights) in enumerate(zip(self.books, wanted)):
             if weights is not None:
                 self._targets[k] = weights

@@ -150,6 +150,7 @@ class ResultsStore:
             **self._header(run_id, data),
             "benchmark": data.get("benchmark"),
             "benchmark_curve": downsample(bench_curve, SUMMARY_POINTS) if bench_curve else None,
+            "segments": data.get("segments"),  # in-sample / out-of-sample metrics when the run had --split
             "agents": [
                 {
                     "index": i,

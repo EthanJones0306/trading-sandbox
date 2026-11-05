@@ -192,6 +192,21 @@ export interface RunSummary extends RunHeader {
   benchmark: Metrics | null;
   benchmark_curve: Curve | null;
   agents: AgentSummary[];
+  /** Present when the run was split into in-sample and out-of-sample periods (--split). */
+  segments?: Segments | null;
+}
+
+export interface Segment {
+  start_time: number;
+  end_time: number;
+  benchmark: Metrics;
+  agents: Record<string, Metrics | null>;
+}
+
+export interface Segments {
+  split_time: number;
+  in_sample: Segment | null;
+  out_of_sample: Segment | null;
 }
 
 export type FillKind =

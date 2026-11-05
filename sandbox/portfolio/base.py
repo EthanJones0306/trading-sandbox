@@ -100,6 +100,8 @@ class WeightStrategy(Agent):
       risk_parity / risk_lookback_days give each held asset an equal share of risk
       max_weight                       cap any single asset's weight
       max_drawdown / cooldown_days     go to cash after a drawdown, wait, then re-engage
+      regime_days                      hold cash while the first symbol (BTC, SPY) is below
+                                       its regime_days daily average
     Rebalance rules:
       rebalance_every                  re-evaluate targets every N bars
       min_trade                        skip per-asset changes smaller than this share of value
@@ -119,6 +121,7 @@ class WeightStrategy(Agent):
         max_weight: float | None = None,
         max_drawdown: float | None = None,
         cooldown_days: float = 7,
+        regime_days: int | None = None,
         overlays: Sequence[RiskOverlay] = (),
         cost_rate: float = 0.0015,
         name: str | None = None,
@@ -135,6 +138,7 @@ class WeightStrategy(Agent):
             target_vol=target_vol, vol_lookback_days=vol_lookback_days,
             risk_parity=risk_parity, risk_lookback_days=risk_lookback_days,
             max_weight=max_weight, max_drawdown=max_drawdown, cooldown_days=cooldown_days,
+            regime_days=regime_days,
         ) + list(overlays)
         self._bar_index = -1
         self._had_context = False
@@ -229,10 +233,12 @@ def build_overlays(
     max_weight: float | None = None,
     max_drawdown: float | None = None,
     cooldown_days: float = 7,
+    regime_days: int | None = None,
 ) -> list[RiskOverlay]:
-    """Standard overlays in a fixed order: breaker, risk parity, vol target, position cap.
+    """Standard overlays in a fixed order: breaker, regime filter, risk parity, vol target, position cap.
 
-    The breaker only acts through `force`. Risk parity reshapes weights, the vol target
+    The breaker only acts through `force`. The regime filter goes to cash in a downtrend of the
+    first symbol. Risk parity reshapes weights, the vol target
     then scales the total, and the cap is applied last as a hard per-asset limit.
     """
     # Validate every setting, even for overlays that are off, so a typo can't hide.
@@ -247,12 +253,14 @@ def build_overlays(
         raise ValueError(f"risk_parity must be 0 or 1, got {risk_parity!r}")
 
     overlays: list[RiskOverlay] = []
-    if max_drawdown is None and not risk_parity and target_vol is None and max_weight is None:
+    if max_drawdown is None and not risk_parity and target_vol is None and max_weight is None and regime_days is None:
         return overlays
     from sandbox.portfolio import risk  # imported here: risk builds on this module
 
     if max_drawdown is not None:
         overlays.append(risk.DrawdownBreaker(max_drawdown, cooldown_days))
+    if regime_days is not None:
+        overlays.append(risk.RegimeFilter(regime_days))
     if risk_parity:
         overlays.append(risk.RiskParity(risk_lookback_days))
     if target_vol is not None:

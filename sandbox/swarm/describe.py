@@ -28,6 +28,23 @@ DESCRIPTIONS: dict[str, str] = {
         "Buys an asset at 1/N when it closes below its lower {window_days}-day Bollinger band "
         "({n_std:g} standard deviations) and holds it until it closes above the middle band"
     ),
+    "BTCRegime": (
+        "While the first asset (the anchor, e.g. Bitcoin) is above its {trend_days}-day average, holds it at "
+        "{anchor_weight:.0%} or more plus up to {top_k} other assets in a {momentum_days}-day uptrend; "
+        "cash when the anchor is below that average"
+    ),
+    "AltSeason": (
+        "Holds the {top_k} assets that beat the first asset (the anchor, e.g. Bitcoin) most over {season_days} days "
+        "when at least {threshold:.0%} of them beat it; otherwise holds the anchor"
+    ),
+    "CrossSectionalMomentum": (
+        "Every {hold_days} days, holds the {top_k} best performers over {lookback_days} days among the "
+        "{universe_size} most traded assets, only if their return is positive"
+    ),
+    "DonchianBreakout": (
+        "Buys an asset when it closes at a new {entry_days}-day high and sells it on a new {exit_days}-day low, "
+        "holding up to {max_positions} at a time"
+    ),
     "RiskParity": (
         "Holds every asset, sized so each contributes an equal share of risk over {risk_lookback_days} days"
     ),

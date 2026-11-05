@@ -1,4 +1,4 @@
-"""Risk overlays: drawdown breaker, risk parity, volatility target and position cap.
+"""Risk overlays: drawdown breaker, regime filter, risk parity, volatility target and position cap.
 
 Long-only spot: weights are >= 0 and sum to at most 1 (the rest is cash). Every
 overlay reads only `ctx`, i.e. bars that have already closed, and is deterministic.
@@ -212,6 +212,43 @@ class RiskParity(RiskOverlay):
 
     def summary(self) -> dict:
         return {"lookback_days": self.lookback_days, "applied": self.applied, "not_converged": self.not_converged}
+
+
+class RegimeFilter(RiskOverlay):
+    """Hold cash while the anchor (the first symbol, e.g. BTCUSDT or SPY) closes below its
+    `trend_days` daily average; otherwise leave the weights alone.
+
+    Uses `apply`, so it acts when the strategy sets new targets. Weights are unchanged until
+    the anchor has `trend_days` days of history.
+    """
+
+    def __init__(self, trend_days: int = 200):
+        if isinstance(trend_days, bool) or not (isinstance(trend_days, int) and trend_days >= 2):
+            raise ValueError(f"regime_days must be an integer >= 2, got {trend_days!r}")
+        self.trend_days = trend_days
+        self.reset()
+
+    def reset(self) -> None:
+        self.off_decisions = 0
+        self.on_decisions = 0
+
+    def apply(self, weights: dict[str, float], ctx: Context) -> dict[str, float]:
+        from sandbox.agents.indicators import recent_daily_closes, sma  # agents import this module
+
+        anchor = ctx.market.symbols[0]
+        closes = recent_daily_closes(ctx.market, anchor, ctx.bars_per_day, self.trend_days)
+        average = sma(closes, self.trend_days)
+        if average is None:
+            return weights
+        if closes[-1] < average:
+            self.off_decisions += 1
+            return {s: 0.0 for s in weights}
+        self.on_decisions += 1
+        return weights
+
+    def summary(self) -> dict:
+        return {"trend_days": self.trend_days, "risk_off_decisions": self.off_decisions,
+                "risk_on_decisions": self.on_decisions}
 
 
 class DrawdownBreaker(RiskOverlay):

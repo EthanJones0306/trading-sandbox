@@ -28,6 +28,7 @@ PROVIDER_LABELS = {"anthropic": "Claude", "gemini": "Gemini", "mistral": "Mistra
                    "openrouter": "OpenRouter", "ollama": "Ollama"}
 from sandbox.llm import FALLBACK_BETA, ResponseCache  # noqa: F401 (re-exported)
 from sandbox.portfolio.base import Context, build_overlays, clean_weights, make_context
+from sandbox.research import research
 from sandbox.portfolio.rebalance import CASH_RESERVE, rebalance_orders  # noqa: F401 (re-exported)
 from sandbox.types import Agent, Candle, MarketSnapshot, Order, PortfolioView
 
@@ -71,6 +72,7 @@ class LLMAgent(Agent):
         base_url: str | None = None,
         json_mode: str = "schema",
         fallback_providers: Sequence[Any] = (),
+        brief: bool = False,
         client: Any = None,
         name: str | None = None,
     ):
@@ -102,6 +104,7 @@ class LLMAgent(Agent):
                 ("risk_parity", int(bool(risk_parity)), 0), ("risk_lookback_days", risk_lookback_days, 30),
                 ("max_drawdown", max_drawdown, None), ("cooldown_days", cooldown_days, 7),
                 ("fallback", "+".join(getattr(llm, "providers", [])[1:]), ""),
+                ("brief", int(bool(brief)), 0),
             ):
                 if value != default:
                     parts.append(f"{label}={value:g}" if isinstance(value, float) else f"{label}={value}")
@@ -115,6 +118,7 @@ class LLMAgent(Agent):
         self.cost_rate = (fee_bps + slippage_bps) / 10_000
         self.llm = llm
         self.provider = provider
+        self.brief = bool(brief)
         self.risk_limits = {
             k: v for k, v in (("max_weight", max_weight), ("target_vol", target_vol),
                               ("risk_parity", bool(risk_parity)), ("max_drawdown", max_drawdown),
@@ -154,6 +158,10 @@ class LLMAgent(Agent):
             self._start_time = market.time
             self._base_prices = {s: market.price(s) for s in market.symbols}
             self._base_equity = portfolio.equity
+        for s in market.symbols:  # a symbol that started trading after the run began
+            if s not in self._base_prices:
+                self._base_prices[s] = market.price(s)
+                self._late_listings = True
         self._bar_index += 1
         ctx = self._context(market, portfolio)
         if ctx is not None:
@@ -192,15 +200,16 @@ class LLMAgent(Agent):
         # decision point instead of retrying (and spending) on every bar.
         self._attempts += 1
         self._bars_since_decision = 0
-        reply = self.llm.ask(SYSTEM_PROMPT, prompt, self._schema())
+        active = [a for s, a in self._aliases.items() if s in set(market.symbols)]
+        reply = self.llm.ask(SYSTEM_PROMPT, prompt, self._schema(active))
         if reply is None:
             return []
 
-        weights, rationale, issues = parse_decision(reply["text"], list(self._aliases.values()))
+        weights, rationale, issues = parse_decision(reply["text"], active)
         self.llm.issues.extend(f"{market.time}: {i}" for i in issues)
         if weights is None:
             return []
-        by_symbol = {s: weights[a] for s, a in self._aliases.items()}
+        by_symbol = {s: weights[a] for s, a in self._aliases.items() if a in weights}
         self._decisions.append({
             "time": market.time,
             "weights": by_symbol,
@@ -252,8 +261,9 @@ class LLMAgent(Agent):
         self._attempts = 0
         self._decisions: list[dict] = []
         self._budget_noted = False
+        self._late_listings = False
 
-    def _schema(self) -> dict:
+    def _schema(self, assets: Sequence[str]) -> dict:
         return {
             "type": "object",
             "properties": {
@@ -264,7 +274,7 @@ class LLMAgent(Agent):
                     "items": {
                         "type": "object",
                         "properties": {
-                            "asset": {"type": "string", "enum": list(self._aliases.values())},
+                            "asset": {"type": "string", "enum": list(assets)},
                             "weight": {"type": "number"},
                         },
                         "required": ["asset", "weight"],
@@ -279,7 +289,10 @@ class LLMAgent(Agent):
     def _prompt(self, market: MarketSnapshot, portfolio: PortfolioView, bars_per_day: float) -> str:
         lookback = round(30 * bars_per_day) + 1
         assets = {}
+        trading = set(market.symbols)
         for s, alias in self._aliases.items():
+            if s not in trading:  # not listed yet, or delisted
+                continue
             history = market.history(s, lookback)
             scale = 100 / self._base_prices[s] if self.anonymize else 1.0
             assets[alias] = {
@@ -322,9 +335,17 @@ class LLMAgent(Agent):
         if not self.anonymize:
             lines.append(f"Current time: {datetime.fromtimestamp(market.time / 1000, tz=timezone.utc):%Y-%m-%d %H:%M} UTC.")
         else:
-            lines.append("Prices are indexed: each asset was 100 when this backtest started.")
+            lines.append("Prices are indexed: each asset was 100 when this backtest started."
+                         if not self._late_listings else
+                         "Prices are indexed: each asset was 100 when this backtest started, or when it started "
+                         "trading if that was later. Assets can start or stop trading during the backtest.")
         if self.risk_limits:
             lines.append(f"Risk limits applied to your weights before trading: {_describe_limits(self.risk_limits)}.")
+        if self.brief:
+            days_per_year = market.bars_per_year / bars_per_day if getattr(market, "bars_per_year", None) else 365.0
+            context = research(market, bars_per_day, days_per_year=days_per_year)
+            lines += ["", "Market research briefing (computed from all assets' prices; the anchor is the "
+                          "first asset):", context.brief(lambda s: self._aliases.get(s, s))]
         lines += [
             "",
             "Market (returns and distances in %; volatility is daily):",

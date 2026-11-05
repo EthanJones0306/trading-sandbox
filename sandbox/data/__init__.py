@@ -25,8 +25,11 @@ __all__ = [
     "generate_gbm",
     "interval_ms",
     "load_aligned",
+    "load_universe",
     "parse_date",
 ]
+
+DAY_MS = 86_400_000
 
 
 def download(
@@ -99,3 +102,74 @@ def load_aligned(
         raise ValueError(f"No {interval} data in range for: {', '.join(missing)}")
     common = set.intersection(*({c.open_time for c in candles} for candles in loaded.values()))
     return {s: [c for c in candles if c.open_time in common] for s, candles in loaded.items()}
+
+
+def load_universe(
+    store: CandleStore,
+    symbols: Sequence[str],
+    interval: str,
+    start_ms: int | None = None,
+    end_ms: int | None = None,
+    *,
+    max_gap_days: float = 7.0,
+) -> tuple[dict[str, list[Candle]], dict[str, list[bool]], list[str]]:
+    """Load symbols that list (or stop trading) at different times, on the first symbol's clock.
+
+    The first symbol (e.g. BTCUSDT or SPY) sets the timeline and must have a bar at every
+    step. Every other symbol is padded onto that timeline: bars it really has are marked
+    True in `listed`; the rest are flat placeholder bars at its nearest real price
+    (its first open before it lists, its last close after), marked False, which agents
+    never see and orders never fill on (see replay.Simulation's `listed`).
+
+    A gap longer than `max_gap_days` ends a symbol's life: what follows is dropped, since it
+    is usually a different token re-using the ticker (e.g. LUNAUSDT after the 2022 collapse).
+    Symbols with no bars in range are left out. Returns (candles, listed, notes), where notes
+    say what was left out or cut short.
+    """
+    if not symbols:
+        raise ValueError("load_universe needs at least one symbol")
+    clock = store.load(symbols[0], interval, start_ms, end_ms)
+    if not clock:
+        raise ValueError(f"No {interval} data in range for {symbols[0]} (the first symbol sets the clock)")
+    times = [c.open_time for c in clock]
+    on_clock = set(times)
+    candles: dict[str, list[Candle]] = {symbols[0]: list(clock)}
+    listed: dict[str, list[bool]] = {symbols[0]: [True] * len(times)}
+    notes: list[str] = []
+    for symbol in symbols[1:]:
+        if symbol in candles:
+            raise ValueError(f"{symbol} is listed twice")
+        bars = [c for c in store.load(symbol, interval, start_ms, end_ms) if c.open_time in on_clock]
+        if not bars:
+            notes.append(f"{symbol}: no {interval} data in range, left out")
+            continue
+        life = [bars[0]]
+        for prev, bar in zip(bars, bars[1:]):
+            if bar.open_time - prev.open_time > max_gap_days * DAY_MS:
+                notes.append(f"{symbol}: stops after {_day(prev.open_time)} (a gap of "
+                             f"{(bar.open_time - prev.open_time) / DAY_MS:.0f} days; later bars ignored)")
+                break
+            life.append(bar)
+        real = {c.open_time: c for c in life}
+        series: list[Candle] = []
+        mask: list[bool] = []
+        last: Candle | None = None
+        for t in times:
+            bar = real.get(t)
+            if bar is not None:
+                series.append(bar)
+                mask.append(True)
+                last = bar
+            else:
+                price = last.close if last is not None else life[0].open
+                series.append(Candle(symbol, t, price, price, price, price, 0.0))
+                mask.append(False)
+        candles[symbol] = series
+        listed[symbol] = mask
+    return candles, listed, notes
+
+
+def _day(time_ms: int) -> str:
+    from datetime import datetime, timezone
+
+    return datetime.fromtimestamp(time_ms / 1000, tz=timezone.utc).strftime("%Y-%m-%d")

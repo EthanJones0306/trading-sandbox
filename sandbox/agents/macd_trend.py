@@ -29,7 +29,7 @@ class MACDTrend(WeightStrategy):
             closes = recent_daily_closes(ctx.market, symbol, ctx.bars_per_day, self.slow_days + self.signal_days)
             lines = macd(closes, self.fast_days, self.slow_days, self.signal_days)
             if lines is None:
-                return None
+                continue  # not enough history yet (e.g. listed recently): skip it
             line, signal = lines
             weights[symbol] = share if line > signal else 0.0
-        return weights
+        return weights or None

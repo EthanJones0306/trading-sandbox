@@ -25,8 +25,10 @@ class DualMomentum(WeightStrategy):
             closes = recent_daily_closes(ctx.market, symbol, ctx.bars_per_day, self.lookback_days + 1)
             value = total_return(closes, self.lookback_days)
             if value is None:
-                return None
+                continue  # not enough history yet (e.g. listed recently): skip it
             returns[symbol] = value
+        if not returns:
+            return None
         ranked = sorted(returns, key=returns.__getitem__, reverse=True)
         winners = {s for s in ranked[:self.top_k] if returns[s] > 0}
         return {s: 1.0 / self.top_k if s in winners else 0.0 for s in ctx.market.symbols}

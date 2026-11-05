@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   axisDateFormat, fmtPts,
   fmtCompact, fmtDate, fmtDateTime, fmtDays, fmtDecimal, fmtDrawdown, fmtIso, fmtMoney, fmtNum,
-  fmtPct, fmtSignedMoney, MISSING, parseIssue, tone,
+  fmtPct, fmtSignedMoney, fmtSymbols, MISSING, parseIssue, tone,
 } from "./format";
 
 describe("percentages", () => {
@@ -95,5 +95,13 @@ describe("fmtPts", () => {
     expect(fmtPts(0.64)).toBe("+64.0 pts");
     expect(fmtPts(-0.004)).toBe("−0.4 pts");
     expect(fmtPts(0)).toBe("0.0 pts");
+  });
+});
+
+describe("fmtSymbols", () => {
+  it("lists short universes in full and shortens wide ones", () => {
+    expect(fmtSymbols(["A", "B"])).toBe("A, B");
+    expect(fmtSymbols(["A", "B", "C", "D"], 2)).toBe("A, B … +2 more");
+    expect(fmtSymbols(null)).toBe("—");
   });
 });

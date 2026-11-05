@@ -5,6 +5,7 @@ import { LiveCard, LiveWaiting } from "../components/run/LiveCard";
 import { RunCharts } from "../components/run/RunCharts";
 import { RunHeader } from "../components/run/RunHeader";
 import { RunKpis } from "../components/run/RunKpis";
+import { SplitCard } from "../components/run/SplitCard";
 import { EmptyState, ErrorState, Loading } from "../components/States";
 import { useAsync } from "../hooks/useAsync";
 import { usePolling } from "../hooks/usePolling";
@@ -42,6 +43,7 @@ export function RunPage() {
       {live && <LiveCard run={current} />}
       <RunKpis run={current} />
       <Leaderboard run={current} />
+      <SplitCard run={current} />
       <RunCharts key={current.id} run={current} />
     </>
   );

@@ -34,8 +34,11 @@ class BollingerReversion(WeightStrategy):
             closes = recent_daily_closes(ctx.market, symbol, ctx.bars_per_day, self.window_days)
             bands = bollinger(closes, self.window_days, self.n_std)
             if bands is None:
-                return None
+                continue  # not enough history yet (e.g. listed recently): skip it
             signals[symbol] = (closes[-1], bands[0], bands[1])
+        if not signals:
+            return None
+        self._entered &= set(signals)  # forget symbols that left the market
         for symbol, (close, lower, mid) in signals.items():
             if close < lower:
                 self._entered.add(symbol)

@@ -14,6 +14,7 @@ import string
 from typing import Any, Mapping, Sequence
 
 from sandbox.agents.llm import asset_features, daily_closes
+from sandbox.research import research
 from sandbox.llm import DEFAULT_MODEL, PROVIDERS, make_caller, parse_allocations
 from sandbox.portfolio.base import Context
 from sandbox.swarm.allocators import Allocator
@@ -47,6 +48,7 @@ class ClaudeAllocator(Allocator):
         base_url: str | None = None,
         json_mode: str = "schema",
         fallback_providers: Sequence[Any] = (),
+        brief: bool = False,
         client: Any = None,
     ):
         if not (isinstance(max_calls, int) and not isinstance(max_calls, bool) and max_calls >= 0):
@@ -58,6 +60,7 @@ class ClaudeAllocator(Allocator):
                                use_fallbacks=use_fallbacks, cache_dir=cache_dir, client=client,
                                fallback_providers=fallback_providers, **extra)
         self.provider = provider
+        self.brief = bool(brief)
         # e.g. "Swarm(claude)", "Swarm(gemini)", or "Swarm(groq:qwen/qwen3.8-27b)" for a non-default model
         default = DEFAULT_MODEL if provider == "anthropic" else PROVIDERS[provider].default_model
         name = "claude" if provider == "anthropic" else provider
@@ -74,6 +77,7 @@ class ClaudeAllocator(Allocator):
         self._attempts = 0
         self._budget_noted = False
         self._decisions: list[dict] = []
+        self._late_listings = False
 
     def allocate(self, ctx: Context, reports: Sequence[SpecialistReport]) -> dict[str, float] | None:
         if not self._aliases:
@@ -83,6 +87,12 @@ class ClaudeAllocator(Allocator):
             }
             self._base_prices = {s: ctx.market.price(s) for s in ctx.market.symbols}
             self._base_equity = ctx.portfolio.equity
+        for s in ctx.market.symbols:  # a symbol that started trading after the run began
+            if s not in self._aliases:
+                i = len(self._aliases)
+                self._aliases[s] = f"ASSET_{string.ascii_uppercase[i]}" if i < 26 else f"ASSET_{i + 1}"
+                self._base_prices[s] = ctx.market.price(s)
+                self._late_listings = True
         if self.llm.disabled:
             return None
         # Counted whether answered from the cache or the API, so a re-run replays for free.
@@ -160,6 +170,9 @@ class ClaudeAllocator(Allocator):
             "additionalProperties": False,
         }
 
+    def _brief_lines(self, ctx: Context) -> list[str]:
+        return _research_lines(ctx, self._aliases) if self.brief else []
+
     def _prompt(self, ctx: Context, reports: Sequence[SpecialistReport]) -> str:
         market, portfolio, bpd = ctx.market, ctx.portfolio, ctx.bars_per_day
         alias = self._aliases
@@ -180,7 +193,10 @@ class ClaudeAllocator(Allocator):
 
         lookback = round(30 * bpd) + 1
         assets = {}
+        trading = set(market.symbols)
         for s, a in alias.items():
+            if s not in trading:  # delisted
+                continue
             history = market.history(s, lookback)
             scale = 100 / self._base_prices[s]
             assets[a] = {
@@ -212,8 +228,11 @@ class ClaudeAllocator(Allocator):
             f"Decision {len(self._decisions) + 1}.",
             f"Trading cost: about {self.cost_rate * 100:.2f}% of the amount traded (fees plus slippage).",
             "Track records are simulated from each specialist's own choices, after that cost.",
-            "Prices are indexed: each asset was 100 when this backtest started.",
+            "Prices are indexed: each asset was 100 when this backtest started." if not self._late_listings else
+            "Prices are indexed: each asset was 100 when this backtest started, or when it started trading if "
+            "that was later. Assets can start or stop trading during the backtest.",
             *([f"Limits applied after your shares: {self.limits}."] if self.limits else []),
+            *self._brief_lines(ctx),
             "",
             "Specialists (percentages; volatility is yearly; turnover is value traded per 30 days as a multiple of capital):",
             json.dumps(specialists, indent=1),
@@ -228,6 +247,14 @@ class ClaudeAllocator(Allocator):
             json.dumps(recent, indent=1) if recent else "None yet - this is your first decision.",
         ]
         return "\n".join(lines)
+
+
+def _research_lines(ctx: Context, aliases: Mapping[str, str]) -> list[str]:
+    market = ctx.market
+    days_per_year = market.bars_per_year / ctx.bars_per_day if getattr(market, "bars_per_year", None) else 365.0
+    context = research(market, ctx.bars_per_day, days_per_year=days_per_year)
+    return ["", "Market research briefing (computed from all assets' prices; the anchor is the first asset):",
+            context.brief(lambda s: aliases.get(s, s))]
 
 
 def _pct(x: float | None) -> float | None:

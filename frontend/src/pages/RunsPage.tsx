@@ -6,7 +6,7 @@ import { LiveBadge } from "../components/Badges";
 import { EmptyState, ErrorState, Loading } from "../components/States";
 import { useAsync } from "../hooks/useAsync";
 import { useNow, usePolling } from "../hooks/usePolling";
-import { fmtBytes, fmtDate, fmtDateTime, fmtIso, fmtPct, fmtPeriod, fmtPts, tone, benchmarkLabel } from "../lib/format";
+import { fmtBytes, fmtDate, fmtDateTime, fmtIso, fmtPct, fmtPeriod, fmtPts, tone, benchmarkLabel, fmtSymbols } from "../lib/format";
 import { fmtRelative, isLiveRun, liveFirst, liveInterval, liveState } from "../lib/live";
 import { LIVE_REFRESH_MS } from "../lib/polling";
 
@@ -82,7 +82,7 @@ function RunCard({ run }: { run: RunHeader }) {
             ? run.start_time != null ? `From ${fmtDate(run.start_time)}` : "Not started"
             : fmtPeriod(run.start_time, run.end_time)}
         </span>
-        <span>{run.symbols?.join(", ") ?? "—"}</span>
+        <span title={run.symbols?.join(", ")}>{fmtSymbols(run.symbols)}</span>
         <span>{run.n_agents} agents</span>
       </div>
       <div className="run-compare">

@@ -26,6 +26,6 @@ class SMATrend(WeightStrategy):
             closes = recent_daily_closes(ctx.market, symbol, ctx.bars_per_day, self.slow_days)
             fast, slow = sma(closes, self.fast_days), sma(closes, self.slow_days)
             if slow is None:
-                return None
+                continue  # not enough history yet (e.g. listed recently): skip it
             weights[symbol] = share if fast > slow else 0.0
-        return weights
+        return weights or None

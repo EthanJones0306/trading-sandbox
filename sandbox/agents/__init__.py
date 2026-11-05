@@ -4,7 +4,10 @@ from __future__ import annotations
 import inspect
 import math
 
+from sandbox.agents.alt_season import AltSeason
 from sandbox.agents.bollinger_reversion import BollingerReversion
+from sandbox.agents.breakout import DonchianBreakout
+from sandbox.agents.btc_regime import BTCRegime
 from sandbox.agents.buy_and_hold import BuyAndHold
 from sandbox.agents.dual_momentum import DualMomentum
 from sandbox.agents.inverse_vol import InverseVol
@@ -16,10 +19,12 @@ from sandbox.agents.sma_crossover import SMACrossover
 from sandbox.agents.risk_parity import RiskParity
 from sandbox.agents.sma_trend import SMATrend
 from sandbox.agents.vol_target_trend import VolTargetTrend
+from sandbox.agents.xs_momentum import CrossSectionalMomentum
 from sandbox.portfolio.base import WeightStrategy
 from sandbox.types import Agent
 
 __all__ = [
+    "AltSeason", "BTCRegime", "CrossSectionalMomentum", "DonchianBreakout",
     "BollingerReversion", "BuyAndHold", "DualMomentum", "InverseVol", "MACDTrend", "MeanReversion",
     "RSIReversion", "RandomAgent", "RiskParity", "SMACrossover", "SMATrend", "VolTargetTrend",
     "REGISTRY", "make_agent",
@@ -39,6 +44,11 @@ REGISTRY: dict[str, type[Agent]] = {
     "macd_trend": MACDTrend,
     "risk_parity": RiskParity,
     "vol_target_trend": VolTargetTrend,
+    # Market-wide strategies: the first symbol is the anchor (BTCUSDT, SPY), see sandbox.research.
+    "btc_regime": BTCRegime,
+    "alt_season": AltSeason,
+    "xs_momentum": CrossSectionalMomentum,
+    "breakout": DonchianBreakout,
 }
 
 # WeightStrategy settings that make_agent accepts for every weight-based agent.
