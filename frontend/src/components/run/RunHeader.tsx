@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import type { RunSummary } from "../../api";
 import { fmtDate, fmtDays, fmtInt, fmtIso, fmtMoney, fmtPct, fmtPeriod, fmtSymbols } from "../../lib/format";
+import { SpecPills } from "./SpecPills";
 
 export function RunHeader({ run }: { run: RunSummary }) {
   const { cost, run: info } = run;
@@ -65,19 +66,12 @@ export function RunHeader({ run }: { run: RunSummary }) {
       {info && (
         <details>
           <summary>How it was made: <code>sandbox {info.command}</code> with {info.agents.length} agent specs</summary>
-          <div className="stack">
-            <div className="code-list">
-              {info.agents.map((spec, i) => <code key={`${spec}-${i}`}>{spec}</code>)}
-            </div>
-            {info.swarm_specialists && (
-              <div>
-                <div className="eyebrow">Swarm specialists</div>
-                <div className="code-list">
-                  {info.swarm_specialists.map((spec, i) => <code key={`${spec}-${i}`}>{spec}</code>)}
-                </div>
-              </div>
-            )}
-          </div>
+          <SpecPills
+            groups={[
+              { specs: info.agents },
+              ...(info.swarm_specialists ? [{ label: "Swarm specialists", specs: info.swarm_specialists }] : []),
+            ]}
+          />
         </details>
       )}
     </div>

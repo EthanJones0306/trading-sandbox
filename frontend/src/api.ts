@@ -118,6 +118,19 @@ export interface ProviderUsage {
 
 export type Weights = Record<string, number>;
 
+/** A plain-English overview of one agent spec (GET /api/explain). */
+export interface StrategyOverview {
+  spec: string;
+  key: string;
+  kind: "strategy" | "swarm" | "llm";
+  title: string;
+  rule: string;
+  idea: string;
+  works: string;
+  struggles: string;
+  settings: { name: string; value: string; help: string }[];
+}
+
 export interface SpecialistReport {
   name: string;
   description: string;
@@ -292,6 +305,7 @@ const enc = encodeURIComponent;
 // Live runs change every bar: `{ fresh: true }` refetches and replaces the cached entry only
 // once the new copy has arrived, so other views never see a gap.
 const summaries = new Map<string, Promise<RunSummary>>();
+const overviews = new Map<string, Promise<StrategyOverview>>();
 
 export const api = {
   runs: (signal?: AbortSignal) => getJson<RunHeader[]>("/api/runs", signal),
@@ -307,6 +321,16 @@ export const api = {
       pending = getJson<RunSummary>(`/api/runs/${enc(id)}`).then(maskShortRun);
       pending.catch(() => summaries.delete(id));
       summaries.set(id, pending);
+    }
+    return pending;
+  },
+
+  explain(spec: string): Promise<StrategyOverview> {
+    let pending = overviews.get(spec);
+    if (!pending) {
+      pending = getJson<StrategyOverview>(`/api/explain?spec=${enc(spec)}`);
+      pending.catch(() => overviews.delete(spec));
+      overviews.set(spec, pending);
     }
     return pending;
   },

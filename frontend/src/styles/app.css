@@ -1129,3 +1129,118 @@ details[open] > summary {
   gap: 4px;
   overflow-wrap: anywhere;
 }
+
+
+/* ---- clickable strategy specs (run header) ---------------------------------- */
+
+.spec-pill {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--text-primary);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 1px 6px;
+  overflow-wrap: anywhere;
+  text-align: left;
+  cursor: pointer;
+}
+
+.spec-pill:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+
+.spec-pill.active {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+
+.spec-pill:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+}
+
+.spec-overview {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding: 14px 16px;
+  display: grid;
+  gap: 10px;
+  max-width: 760px;
+}
+
+.spec-overview header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.spec-overview h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.spec-overview .spec-rule {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.spec-overview p {
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.spec-facts {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  margin: 0;
+}
+
+.spec-facts dt {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.spec-facts dd {
+  margin: 2px 0 0;
+  line-height: 1.45;
+}
+
+.spec-settings {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+
+.spec-settings span {
+  color: var(--text-secondary);
+}
+
+.spec-overview .icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  min-height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.spec-overview .icon-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.muted.small {
+  font-size: 12.5px;
+}

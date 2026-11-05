@@ -6,6 +6,7 @@ results files in `results/`:
   GET /api/runs                         every run, newest first, with headline numbers
   GET /api/runs/<id>                    one run: metrics, downsampled curves, agent extras
   GET /api/runs/<id>/agents/<n>         one agent in detail: fills (paged), rejections, errors
+  GET /api/explain?spec=<agent spec>    a plain-English overview of a strategy spec
                                         query: offset (default 0), limit (default 200, max 1000)
 
 Results files hold every hourly equity point and every fill (often 10-20 MB), so the
@@ -207,6 +208,16 @@ def make_handler(store: ResultsStore, dist_dir: Path = DIST_DIR):
             try:
                 if path == "/api/runs":
                     return self._json(store.list_runs())
+                if path == "/api/explain":
+                    from sandbox.agents.catalog import explain
+
+                    spec = parse_qs(url.query).get("spec", [""])[0]
+                    if not spec or len(spec) > 300:
+                        raise BadRequest("spec is required (at most 300 characters)")
+                    try:
+                        return self._json(explain(spec))
+                    except ValueError as e:
+                        raise BadRequest(str(e)) from None
                 parts = path.strip("/").split("/")
                 if parts[:2] == ["api", "runs"] and len(parts) == 3:
                     return self._json(store.summary(parts[2]))

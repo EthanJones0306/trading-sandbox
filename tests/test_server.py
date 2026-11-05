@@ -152,3 +152,13 @@ def test_live_status_is_passed_through_and_waiting_runs_list(tmp_path):
     assert row["live"] == live and row["best"] is None and row["n_agents"] == 0
     summary = store.summary("live-main")
     assert summary["live"] == live and summary["agents"] == [] and summary["benchmark_curve"] is None
+
+
+def test_explain_route(server):
+    status, _, body = get(f"{server}/api/explain?spec=dual_momentum%3Alookback_days%3D90%2Ctop_k%3D3")
+    assert status == 200
+    data = json.loads(body)
+    assert data["title"] == "Dual momentum" and data["rule"].startswith("Holds the 3 best performers over 90 days")
+    assert [s["name"] for s in data["settings"]] == ["lookback_days", "top_k"]
+    for bad in ("nope", "dual_momentum:top_k=x", ""):
+        assert get(f"{server}/api/explain?spec={bad}")[0] == 400
