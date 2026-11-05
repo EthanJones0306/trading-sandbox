@@ -24,6 +24,10 @@ from sandbox.types import (
 
 # Relative tolerance for selling a whole holding despite floating-point noise.
 SELL_ALL_TOLERANCE = 1e-9
+# A market buy that costs a little more than the cash (the open gapped up from the close the
+# order was sized at) is filled for what the cash covers, if that is at least this share of it.
+# Anything shorter is rejected, so an order sized far beyond the cash is still reported.
+MIN_FILL_SHARE = 0.9
 
 
 def liquidation_price(
@@ -120,11 +124,16 @@ class Broker:
         notional = qty * price
         fee = self._fee(notional)
         if account.cash < notional + fee:
-            return Rejection(
-                time, order,
-                f"insufficient cash: need {notional + fee:.8g} (incl. fee {fee:.8g}), "
-                f"have {account.cash:.8g}",
-            )
+            affordable = account.cash / (price * (1 + self.cost.fee_bps / 10_000))
+            if affordable < qty * MIN_FILL_SHARE:
+                return Rejection(
+                    time, order,
+                    f"insufficient cash: need {notional + fee:.8g} (incl. fee {fee:.8g}), "
+                    f"have {account.cash:.8g}",
+                )
+            qty = affordable * (1 - 1e-12)  # a hair under, so rounding never overdraws
+            notional = qty * price
+            fee = self._fee(notional)
         account.cash -= notional + fee
         held = account.holdings.get(order.symbol)
         if held is None:

@@ -157,11 +157,17 @@ class Swarm(WeightStrategy):
         wanted = [self._specialist_targets(s, ctx) for s in self.specialists]
         # Also price what books still hold in symbols that just left the market (a delisting),
         # so they are marked at their last price and sold.
+        trading = set(ctx.market.symbols)
         held = {s for book in self.books for s, w in book.weights.items() if w}
-        prices = {s: ctx.market.price(s) for s in (*ctx.market.symbols, *sorted(held - set(ctx.market.symbols)))}
+        prices = {s: ctx.market.price(s) for s in (*ctx.market.symbols, *sorted(held - trading))}
         for k, (book, weights) in enumerate(zip(self.books, wanted)):
             if weights is not None:
                 self._targets[k] = weights
+            elif any(s not in trading for s in self._targets[k]):
+                # Kept targets name a symbol that stopped trading: that share is now cash, in
+                # the targets and in the book, matching the sale the account was forced into.
+                self._targets[k] = {s: w for s, w in self._targets[k].items() if s in trading}
+                weights = self._targets[k]
             book.update(now, prices, weights)
         self._last_time = now
 

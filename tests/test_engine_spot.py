@@ -108,12 +108,12 @@ def test_sell_beyond_tolerance_is_rejected():
 
 def test_buy_needs_cash_for_fee_too():
     cost = CostModel(fee_bps=100, slippage_bps=0)  # 1% fee
-    short = Account("a", 100.5)  # covers notional 100 but not the 1.0 fee
+    short = Account("a", 85.0)  # covers under 90% of notional 100 + fee 1.0
     result = Broker(cost).execute(short, buy(1), bar(open_=100), 3)
     assert isinstance(result, Rejection)
     assert result.time == 3 and result.order == buy(1)
     assert "insufficient cash" in result.reason
-    assert short.cash == 100.5 and short.holdings == {} and short.fills == []
+    assert short.cash == 85.0 and short.holdings == {} and short.fills == []
     assert short.rejections == [result]
 
     exact = Account("b", 101)
@@ -121,10 +121,21 @@ def test_buy_needs_cash_for_fee_too():
     assert fill.kind is FillKind.SPOT_BUY and exact.cash == 0
 
 
+def test_slightly_short_buy_fills_what_the_cash_covers():
+    # Sized at yesterday's close, the open gapped up: buy as much as the cash pays for.
+    cost = CostModel(fee_bps=100, slippage_bps=0)
+    acct = Account("a", 100.5)  # 1 unit costs 101 with the fee
+    fill = Broker(cost).execute(acct, buy(1), bar(open_=100), 3)
+    assert fill.kind is FillKind.SPOT_BUY
+    assert fill.quantity == pytest.approx(100.5 / 101) and fill.fee == pytest.approx(fill.quantity)
+    assert 0 <= acct.cash < 1e-9 and acct.rejections == []
+    assert acct.holdings["BTC"].quantity == fill.quantity
+
+
 def test_buy_slippage_counts_toward_cash_check():
-    acct = Account("a", 100)  # enough at 100, not at 100 * 1.0005
-    result = Broker(CostModel(fee_bps=0, slippage_bps=5)).execute(acct, buy(1), bar(), 0)
-    assert isinstance(result, Rejection)
+    acct = Account("a", 100)  # enough at 100, not at 100 * 1.0005: fills a little under 1
+    fill = Broker(CostModel(fee_bps=0, slippage_bps=5)).execute(acct, buy(1), bar(), 0)
+    assert fill.quantity == pytest.approx(100 / (100 * 1.0005)) and acct.cash >= 0
 
 
 @pytest.mark.parametrize("qty", [0, -1, math.nan, math.inf, -math.inf])

@@ -181,3 +181,30 @@ def test_cli_split_outside_the_run_is_an_error(tmp_path, capsys, store):
     code = main(["run", "--symbols", "BTCUSDT", "--interval", "1d", "--start", "2024-01-02", "--end", "2024-01-30",
                  "--split", "2025-01-01", "--db", str(tmp_path / "m.db"), "--agents", "buy_and_hold"])
     assert code == 2 and "--split must fall inside" in capsys.readouterr().err
+
+
+def test_swarm_drops_a_kept_target_in_a_delisted_symbol():
+    from sandbox.portfolio.base import WeightStrategy
+    from sandbox.swarm import EqualAllocator, Swarm
+
+    class PickOnce(WeightStrategy):
+        """Wants all of B once, then keeps that target (returns None) forever."""
+
+        def reset(self):
+            self.done = False
+
+        def target_weights(self, ctx):
+            if self.done or "B" not in ctx.market.symbols:
+                return None
+            self.done = True
+            return {"B": 1.0}
+
+    candles = {"A": bars("A", [100.0] * 12)}
+    candles["B"], b_mask = padded("B", [10.0] * 6, 0, 12)  # B stops after day 5
+    listed = {"A": [True] * 12, "B": b_mask}
+    swarm = Swarm([PickOnce(rebalance_every=1)], EqualAllocator(), rebalance_every=1)
+    result = run_backtest(candles, [swarm], bars_per_year=365, cost=FREE, listed=listed).agents[0]
+    assert result.errors == []
+    assert "B" not in swarm._targets[0] and "B" not in swarm.books[0].weights  # that share is cash now
+    sells = [f for f in result.fills if f.kind == FillKind.SPOT_SELL]
+    assert len(sells) == 1 and sells[0].symbol == "B" and sells[0].time == T0 + 6 * D
