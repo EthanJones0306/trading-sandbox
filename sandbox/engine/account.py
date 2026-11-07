@@ -30,12 +30,20 @@ def _price(prices: Mapping[str, float], symbol: str) -> float:
 
 
 class Account:
-    """Mutable ledger state for one agent. Only the Broker should change it."""
+    """Mutable ledger state for one agent. Only the Broker should change it.
 
-    def __init__(self, name: str, starting_cash: float):
+    `cross_margin`: leveraged positions share the whole account as margin (like an exchange's
+    cross-margin mode, which hedged books use): a losing position reduces equity below its own
+    margin instead of being cut off at zero, and only the account as a whole is liquidated (see
+    Broker.check_liquidations). Otherwise each position is isolated: it can lose at most its margin.
+    """
+
+    def __init__(self, name: str, starting_cash: float, cross_margin: bool = False):
         if not (math.isfinite(starting_cash) and starting_cash > 0):
             raise ValueError(f"starting_cash must be a finite number > 0, got {starting_cash!r}")
         self.name = name
+        self.cross_margin = cross_margin
+        self.marks: dict[str, float] = {}  # latest closes (set by the runner), to value open positions
         self.starting_cash = starting_cash
         self.cash: float = starting_cash
         self.holdings: dict[str, SpotHolding] = {}
@@ -50,13 +58,24 @@ class Account:
         return self._last_position_id
 
     def equity(self, prices: Mapping[str, float]) -> float:
-        """Cash + spot market value + sum of max(0, margin + unrealized P&L) over positions."""
+        """Cash + spot market value + positions' margin + unrealized P&L.
+
+        Isolated positions count at least 0 each (they can lose at most their margin); with
+        cross margin they add up as they are, and the total is floored at 0.
+        """
         spot = sum(h.quantity * _price(prices, h.symbol) for h in self.holdings.values())
-        leveraged = sum(
-            max(0.0, p.margin + position_pnl(p, _price(prices, p.symbol)))
-            for p in self.positions.values()
-        )
-        return self.cash + spot + leveraged
+        values = [p.margin + position_pnl(p, _price(prices, p.symbol)) for p in self.positions.values()]
+        if self.cross_margin:
+            return max(0.0, self.cash + spot + sum(values))
+        return self.cash + spot + sum(max(0.0, v) for v in values)
+
+    def free_margin(self) -> float:
+        """What new positions can be opened against: cash, plus (with cross margin) the open
+        positions' unrealized P&L at the latest marks, which an exchange counts as balance."""
+        if not self.cross_margin:
+            return self.cash
+        return self.cash + sum(position_pnl(p, self.marks.get(p.symbol, p.entry_price))
+                               for p in self.positions.values())
 
     def view(self, prices: Mapping[str, float]) -> PortfolioView:
         """Read-only snapshot; mutating it cannot affect the account."""

@@ -175,6 +175,8 @@ export interface Allocation {
 }
 
 export interface AgentExtra extends Partial<LlmUsage> {
+  /** Net perpetual-futures funding paid (negative = received); runs with funding data only. */
+  funding_paid?: number;
   policy?: Policy;
   overlays?: Overlay[];
   // swarm

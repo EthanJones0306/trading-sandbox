@@ -17,6 +17,7 @@ from .agents import REGISTRY, make_agent
 from .agents.llm import DEFAULT_MODEL, LLMAgent
 from .llm import PROVIDERS, parse_fallbacks
 from .portfolio import WeightStrategy
+from .portfolio.leverage import LeveragedStrategy
 from .swarm import (
     DEFAULT_SPECIALISTS, ClaudeAllocator, EqualAllocator, MomentumAllocator, Swarm, build_swarm,
 )
@@ -50,6 +51,9 @@ def _parser() -> argparse.ArgumentParser:
     dl.add_argument("--source", choices=["binance", "tiingo"], default="binance",
                     help="binance: crypto, any interval, no key. tiingo: stocks/ETFs, daily (--interval 1d), "
                          "dividend- and split-adjusted; needs TIINGO_API_KEY in .env")
+    dl.add_argument("--funding", action="store_true",
+                    help="also download Binance perpetual-futures funding rates (for leveraged and short "
+                         "strategies; --source binance only)")
     dl.set_defaults(handler=_cmd_download)
 
     run = sub.add_parser("run", help="Backtest agents on stored candles")
@@ -59,6 +63,10 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--universe", action="store_true",
                      help="symbols may list and delist at different times (e.g. 30 coins since 2018): the first "
                           "symbol sets the clock and is the anchor and default benchmark; others join when listed")
+    run.add_argument("--funding", action="store_true",
+                     help="charge perpetual-futures funding on leveraged and short positions, from rates stored "
+                          "by `download --funding`; coins can then only be levered or shorted once their "
+                          "perpetual market existed")
     run.add_argument("--min-history-days", type=float, default=30.0,
                      help="with --universe: days a symbol must have traded before agents see it (default 30)")
     _run_args(run)
@@ -225,7 +233,7 @@ def build_agent(spec: str, args) -> Agent:
         return build_swarm_agent(params, args)
     if key != "llm":
         agent = make_agent(spec)
-        if isinstance(agent, WeightStrategy):  # size orders for the run's actual costs
+        if isinstance(agent, (WeightStrategy, LeveragedStrategy)):  # size orders for the run's actual costs
             agent.cost_rate = (args.fee_bps + args.slippage_bps) / 10_000
         return agent
     kwargs = _parse_params(params, LLM_PARAMS, "llm")
@@ -326,6 +334,10 @@ def _cmd_download(args) -> int:
     start, end = _range(args)
     with data.CandleStore(args.db) as store:
         data.download(store, args.symbols, args.interval, start, end, source=args.source)
+        if getattr(args, "funding", False):
+            if args.source != "binance":
+                raise ValueError("--funding needs --source binance")
+            data.download_funding(store, args.symbols, start, end)
     return 0
 
 
@@ -347,6 +359,12 @@ def _cmd_run(args) -> int:
                 print(f"universe: {note}")
         else:
             candles = data.load_aligned(store, symbols, args.interval, load_from, end)
+        funding = None
+        if getattr(args, "funding", False):
+            funding = {s: store.load_funding(s, load_from, end) for s in candles}
+            missing = sorted(s for s, rates in funding.items() if not rates)
+            if missing:
+                print(f"funding: no perpetual market data for {', '.join(missing)}: they can't be levered or shorted")
     first_series = next(iter(candles.values()))
     start_index = next((i for i, c in enumerate(first_series) if c.open_time >= start), None)
     if start_index is None:
@@ -373,7 +391,8 @@ def _cmd_run(args) -> int:
         min_history_bars = math.ceil(days * per_day)
     # Bars before --start are history only: strategies can look back on them, but trading
     # and scoring start at --start, the same for every agent and the benchmark.
-    return _backtest(candles, args, start_index=start_index, listed=listed, min_history_bars=min_history_bars)
+    return _backtest(candles, args, start_index=start_index, listed=listed, min_history_bars=min_history_bars,
+                     funding=funding)
 
 
 def _cmd_demo(args) -> int:
@@ -453,12 +472,14 @@ def run_metadata(args) -> dict:
         meta["universe"] = {"min_history_days": args.min_history_days}
     if getattr(args, "split", None):
         meta["split"] = args.split
+    if getattr(args, "funding", False):
+        meta["funding"] = True
     if fallbacks:  # only when used, so older results keep their shape
         meta["llm_fallbacks"] = [f"{p}={m}" for p, m in fallbacks]
     return meta
 
 
-def _backtest(candles, args, start_index: int = 0, listed=None, min_history_bars: int = 0) -> int:
+def _backtest(candles, args, start_index: int = 0, listed=None, min_history_bars: int = 0, funding=None) -> int:
     check_costs(args.cash, args.fee_bps, args.slippage_bps)
     benchmark = getattr(args, "benchmark", None)
     if benchmark is not None:
@@ -489,8 +510,14 @@ def _backtest(candles, args, start_index: int = 0, listed=None, min_history_bars
         listed=listed,
         min_history_bars=min_history_bars,
         split_time=split_time,
+        funding=funding,
     )
     print(format_leaderboard(result))
+    paid = [(r.name, r.extra["funding_paid"]) for r in result.agents if r.extra.get("funding_paid")]
+    if paid:
+        print()
+        for name, amount in paid:
+            print(f"funding: {name} {'paid' if amount > 0 else 'received'} {abs(amount):,.2f} in total")
     if result.segments is not None:
         print()
         print(format_segments(result))
@@ -523,6 +550,8 @@ def daily_schedules(agents: list, specs: Sequence[str], bars_per_day: float, arg
             agent = build_agent(f"{key}:{params + ',' if params.strip() else ''}decide_every={per_day}", args)
         elif isinstance(agent, WeightStrategy) and "rebalance_every" not in spec:
             agent.policy.every = per_day
+        elif isinstance(agent, LeveragedStrategy) and "rebalance_every" not in spec:
+            agent.rebalance_every = per_day
         out.append(agent)
     return out
 

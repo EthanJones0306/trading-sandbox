@@ -20,11 +20,16 @@ from sandbox.agents.risk_parity import RiskParity
 from sandbox.agents.sma_trend import SMATrend
 from sandbox.agents.vol_target_trend import VolTargetTrend
 from sandbox.agents.xs_momentum import CrossSectionalMomentum
+from sandbox.agents.hedged_momentum import HedgedMomentum
+from sandbox.agents.levered_trend import LeveredTrend
+from sandbox.agents.pairs import PairsTrading
+from sandbox.portfolio.leverage import LeveragedStrategy
 from sandbox.portfolio.base import WeightStrategy
 from sandbox.types import Agent
 
 __all__ = [
     "AltSeason", "BTCRegime", "CrossSectionalMomentum", "DonchianBreakout",
+    "HedgedMomentum", "LeveredTrend", "PairsTrading",
     "BollingerReversion", "BuyAndHold", "DualMomentum", "InverseVol", "MACDTrend", "MeanReversion",
     "RSIReversion", "RandomAgent", "RiskParity", "SMACrossover", "SMATrend", "VolTargetTrend",
     "REGISTRY", "make_agent",
@@ -49,6 +54,10 @@ REGISTRY: dict[str, type[Agent]] = {
     "alt_season": AltSeason,
     "xs_momentum": CrossSectionalMomentum,
     "breakout": DonchianBreakout,
+    # Leveraged long/short (perpetual futures; add funding data for realistic costs).
+    "levered_trend": LeveredTrend,
+    "pairs": PairsTrading,
+    "hedged_momentum": HedgedMomentum,
 }
 
 # WeightStrategy settings that make_agent accepts for every weight-based agent.
@@ -56,6 +65,7 @@ _WEIGHT_STRATEGY_PARAMS = [
     # cost_rate is left out: the CLI sets it from the run's --fee-bps/--slippage-bps.
     p for p in inspect.signature(WeightStrategy).parameters if p not in ("overlays", "name", "cost_rate")
 ]
+_LEVERAGED_PARAMS = [p for p in inspect.signature(LeveragedStrategy).parameters if p not in ("name", "cost_rate")]
 
 
 def make_agent(spec: str) -> Agent:
@@ -105,6 +115,8 @@ def _valid_params(cls: type[Agent]) -> list[str]:
     ]
     if issubclass(cls, WeightStrategy):
         own += [p for p in _WEIGHT_STRATEGY_PARAMS if p not in own]
+    if issubclass(cls, LeveragedStrategy):
+        own += [p for p in _LEVERAGED_PARAMS if p not in own]
     return own
 
 

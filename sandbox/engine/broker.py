@@ -98,7 +98,15 @@ class Broker:
         self, account: Account, bars: Mapping[str, Candle], time: int
     ) -> list[Fill]:
         """Liquidate every open position (in id order) whose bar's low/high touched its
-        liquidation price. Records the fills on the account and returns them."""
+        liquidation price. Records the fills on the account and returns them.
+
+        With cross margin, the account is liquidated as a whole instead: when its equity, with
+        every position at the worst price of its bar (low for longs, high for shorts, a
+        conservative test), no longer covers the maintenance margin of all positions, every
+        position is closed and the account's cash is lost, as on an exchange.
+        """
+        if account.cross_margin:
+            return self._check_cross(account, bars, time)
         fills = []
         for position_id in sorted(account.positions):
             position = account.positions[position_id]
@@ -111,6 +119,30 @@ class Broker:
                 hit = bar.high >= position.liquidation_price
             if hit:
                 fills.append(self._liquidate(account, position, time))
+        account.fills.extend(fills)
+        return fills
+
+    def _check_cross(self, account: Account, bars: Mapping[str, Candle], time: int) -> list[Fill]:
+        if not account.positions:
+            return []
+        worst, maintenance = account.cash, 0.0
+        for p in account.positions.values():
+            bar = bars.get(p.symbol)
+            if bar is None:
+                return []
+            price = bar.low if p.direction == Direction.LONG else bar.high
+            worst += p.margin + position_pnl(p, price)
+            maintenance += self.cost.maintenance_rate * p.quantity * price
+        worst += sum(h.quantity * bars[h.symbol].low for h in account.holdings.values() if h.symbol in bars)
+        if worst > maintenance:
+            return []
+        fills = []
+        for position_id in sorted(account.positions):
+            p = account.positions.pop(position_id)
+            price = bars[p.symbol].low if p.direction == Direction.LONG else bars[p.symbol].high
+            fills.append(Fill(time, FillKind.LIQUIDATION, p.symbol, p.quantity, price, 0.0,
+                              realized_pnl=position_pnl(p, price), position_id=p.id))
+        account.cash = 0.0
         account.fills.extend(fills)
         return fills
 
@@ -188,11 +220,12 @@ class Broker:
             )
         notional = margin * leverage
         fee = self._fee(notional)
-        if account.cash < margin + fee:
+        available = account.free_margin()
+        if available < margin + fee:
             return Rejection(
                 time, order,
                 f"insufficient cash: need {margin + fee:.8g} (margin {margin:.8g} + fee "
-                f"{fee:.8g}), have {account.cash:.8g}",
+                f"{fee:.8g}), have {available:.8g}",
             )
         account.cash -= margin + fee
         position = LeveragedPosition(
@@ -221,18 +254,35 @@ class Broker:
         # exit just reduces what we get back, floored at zero below.
         liq = position.liquidation_price
         gapped = bar.open <= liq if long else bar.open >= liq
-        if gapped:
+        if gapped and not account.cross_margin:
             return self._liquidate(account, position, time)
-        pnl = position_pnl(position, price)
-        returned = max(0.0, position.margin + pnl)
-        # The fee is taken out of what the position returns, never beyond it: the
-        # account cannot pay more to close than it gets back.
-        fee = min(self._fee(position.quantity * price), returned)
+        qty = position.quantity if order.quantity is None else order.quantity
+        if not _is_positive(qty) or qty > position.quantity * (1 + SELL_ALL_TOLERANCE):
+            return Rejection(time, order, f"close quantity must be in (0, {position.quantity:.8g}], got {qty!r}")
+        share = min(1.0, qty / position.quantity)
+        whole = share >= 1 - SELL_ALL_TOLERANCE
+        if whole:
+            share, qty = 1.0, position.quantity
+        # A partial close returns that share of the margin plus that share of the P&L; the rest
+        # stays open with the same entry, leverage and liquidation price.
+        pnl = position_pnl(position, price) * share
+        if account.cross_margin:  # a loss beyond the margin comes out of the shared cash
+            returned = position.margin * share + pnl
+            fee = self._fee(qty * price)
+        else:
+            returned = max(0.0, position.margin * share + pnl)
+            # The fee is taken out of what the position returns, never beyond it: the
+            # account cannot pay more to close than it gets back.
+            fee = min(self._fee(qty * price), returned)
         account.cash += returned - fee
-        del account.positions[position.id]
+        if whole:
+            del account.positions[position.id]
+        else:
+            account.positions[position.id] = replace(
+                position, quantity=position.quantity - qty, margin=position.margin * (1 - share))
         kind = FillKind.CLOSE_LONG if long else FillKind.CLOSE_SHORT
         return Fill(
-            time, kind, position.symbol, position.quantity, price, fee,
+            time, kind, position.symbol, qty, price, fee,
             realized_pnl=pnl, position_id=position.id,
         )
 

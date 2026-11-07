@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 import requests
 
 from sandbox.data.binance import BASE_URL, BinanceError, fetch_klines
+from sandbox.data.funding import FundingError, fetch_funding
 from sandbox.data.intervals import INTERVAL_MS, bars_per_year, interval_ms, parse_date
 from sandbox.data.store import CandleStore
 from sandbox.data.synthetic import generate_gbm
@@ -21,6 +22,9 @@ __all__ = [
     "bars_per_year",
     "download",
     "fetch_daily",
+    "fetch_funding",
+    "FundingError",
+    "download_funding",
     "fetch_klines",
     "generate_gbm",
     "interval_ms",
@@ -56,6 +60,23 @@ def download(
         candles = fetch_klines(symbol, interval, start_ms, end_ms, session=session)
         written[symbol] = store.upsert(interval, candles)
         log(f"{symbol} {interval}: {written[symbol]} bars")
+    return written
+
+
+def download_funding(
+    store: CandleStore,
+    symbols: Sequence[str],
+    start_ms: int,
+    end_ms: int,
+    session: requests.Session | None = None,
+    log: Callable[[str], None] = print,
+) -> dict[str, int]:
+    """Fetch each symbol's perpetual-futures funding history into `store`; rows written per symbol."""
+    written: dict[str, int] = {}
+    for symbol in (s.upper() for s in symbols):
+        rates = fetch_funding(symbol, start_ms, end_ms, session=session)
+        written[symbol] = store.upsert_funding(symbol, rates)
+        log(f"{symbol} funding: {written[symbol]} rates" + ("" if rates else " (no perpetual market)"))
     return written
 
 

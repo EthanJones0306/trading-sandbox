@@ -23,6 +23,15 @@ CREATE TABLE IF NOT EXISTS candles (
 )
 """
 
+_FUNDING_SCHEMA = """
+CREATE TABLE IF NOT EXISTS funding (
+    symbol TEXT NOT NULL,
+    time INTEGER NOT NULL,
+    rate REAL NOT NULL,
+    PRIMARY KEY (symbol, time)
+)
+"""
+
 _MEMORY = ":memory:"
 
 
@@ -34,6 +43,7 @@ class CandleStore:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(path)
         self._conn.execute(_SCHEMA)
+        self._conn.execute(_FUNDING_SCHEMA)
         self._conn.commit()
 
     def upsert(self, interval: str, candles: Iterable[Candle]) -> int:
@@ -90,6 +100,26 @@ class CandleStore:
             (interval,),
         )
         return [symbol for (symbol,) in rows]
+
+    def upsert_funding(self, symbol: str, rates: Iterable[tuple[int, float]]) -> int:
+        """Insert or replace (time ms, rate) funding records of a perpetual future."""
+        rows = [(symbol, int(t), float(r)) for t, r in rates]
+        with self._conn:
+            self._conn.executemany("INSERT OR REPLACE INTO funding VALUES (?, ?, ?)", rows)
+        return len(rows)
+
+    def load_funding(self, symbol: str, start_ms: int | None = None,
+                     end_ms: int | None = None) -> list[tuple[int, float]]:
+        """(time ms, rate) funding records in [start_ms, end_ms), oldest first ([] if none)."""
+        sql = "SELECT time, rate FROM funding WHERE symbol = ?"
+        params: list[object] = [symbol]
+        if start_ms is not None:
+            sql += " AND time >= ?"
+            params.append(start_ms)
+        if end_ms is not None:
+            sql += " AND time < ?"
+            params.append(end_ms)
+        return [(t, r) for t, r in self._conn.execute(sql + " ORDER BY time", params)]
 
     def close(self) -> None:
         """Close the database connection."""

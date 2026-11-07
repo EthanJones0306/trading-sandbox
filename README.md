@@ -126,6 +126,42 @@ free, instant and repeatable, and covers:
 an extra table, and the dashboard shows it as "In-sample vs out-of-sample". Choose settings by looking only at the
 first period, then judge them on the second.
 
+## Leverage, shorting and hedging
+
+Three strategies trade long and short with leverage, as perpetual futures:
+
+| Agent | Rule |
+|---|---|
+| `levered_trend` | Long Bitcoin above its 200-day average, short below (`allow_short=0` for flat instead), sized to a 50% yearly volatility target, at most `max_leverage` (2x). |
+| `pairs` | Pairs trading: for the 5 most traded coins, shorts the rich side and buys the cheap side of the coin/Bitcoin pair when their gap is over 2 standard deviations; exits under 0.5, stops out over 4. Market-neutral. |
+| `hedged_momentum` | Long the 5 strongest coins of the last 4 weeks, short Bitcoin by their combined beta, so it bets on the leaders beating Bitcoin rather than on the market. `short_losers=1` also shorts the weakest coins. |
+
+```bash
+.venv/bin/python -m sandbox download --funding --symbols $COINS --interval 1d --start 2017-08-01 --end 2026-11-07
+.venv/bin/python -m sandbox run --universe --funding --symbols $COINS --interval 1d --start 2018-07-01 \
+    --end 2026-11-07 --warmup-days 300 --split 2023-01-01 \
+    --agents levered_trend "levered_trend:allow_short=0" pairs hedged_momentum "hedged_momentum:short_losers=1"
+```
+
+**Funding.** `download --funding` stores each coin's Binance perpetual-futures funding history, and
+`run --funding` charges it:
+- **Payments:** every 8 hours, longs pay shorts the funding rate times the position's value (the reverse when the
+  rate is negative). In bull markets this can cost leveraged longs tens of percent a year.
+- **Availability:** a coin can only be levered or shorted once its perpetual market existed (Bitcoin's opened in
+  September 2019). Strategies see which coins are available in `market.perps`.
+- **Without `--funding`:** positions pay no funding and there's no availability limit, which flatters leverage.
+
+**Margin.**
+- **Cross margin:** these strategies use it, so the legs of a hedge back each other, and only the whole account
+  can be liquidated. That happens when its equity, with every position at its bar's worst price, no longer
+  covers the maintenance margin, and it wipes out the account.
+- **Exposure cap:** `max_leverage` caps longs plus shorts as a multiple of the portfolio.
+- **Rebalancing:** shrinking a position closes part of it; growing it opens another for the difference.
+- **Prices:** perpetual prices are taken to equal spot prices.
+- **Not modelled:** SHIB and PEPE, which trade as `1000SHIB`/`1000PEPE` futures, can't be levered or shorted here.
+- **Other agents:** the other agents still trade spot only. Isolated-margin positions are still available to agents
+  that open them directly.
+
 ## Quick start (backtests, without Docker)
 
 ```bash

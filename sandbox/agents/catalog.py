@@ -10,6 +10,7 @@ from typing import Any
 
 from sandbox.agents import REGISTRY, make_agent
 from sandbox.portfolio.base import WeightStrategy
+from sandbox.portfolio.leverage import LeveragedStrategy
 
 # Per registry key, plus "swarm" and "llm".
 OVERVIEWS: dict[str, dict[str, str]] = {
@@ -127,6 +128,33 @@ OVERVIEWS: dict[str, dict[str, str]] = {
         "works": "Big, sustained moves: it never misses a major trend.",
         "struggles": "False breakouts in sideways markets, which cause many small losses.",
     },
+    "levered_trend": {
+        "title": "Leveraged trend (long/short)",
+        "idea": "Bets on Bitcoin's direction with leverage: long while it is above its 200-day average, short "
+                "while below, sized so the position's yearly swings stay near a target. Calm uptrends get up "
+                "to 2x leverage; wild markets get less than 1x. Positions are perpetual futures, so they pay "
+                "or earn funding.",
+        "works": "Long, persistent trends in either direction, including bear markets (via the short side).",
+        "struggles": "Choppy markets around the average, where it flips between long and short and pays costs.",
+    },
+    "pairs": {
+        "title": "Pairs trading",
+        "idea": "Statistical arbitrage: tracks how each big altcoin usually moves relative to Bitcoin. When the "
+                "gap stretches unusually far (2 standard deviations), it shorts the expensive side and buys "
+                "the cheap one, betting the gap closes. Market-neutral: it doesn't care whether crypto goes "
+                "up or down.",
+        "works": "Coins that stay tied to Bitcoin and keep snapping back to their usual relationship.",
+        "struggles": "When a coin breaks away for good (a collapse or a long rally), so the gap never closes; "
+                     "the stop exits those trades at a loss.",
+    },
+    "hedged_momentum": {
+        "title": "Hedged altcoin momentum",
+        "idea": "Buys the strongest altcoins of the last few weeks and shorts just enough Bitcoin to cancel out "
+                "the market's overall move. What's left is a bet that the leaders keep beating Bitcoin, "
+                "whether crypto rises or falls.",
+        "works": "Altcoin seasons and strong rotations, even in falling markets.",
+        "struggles": "Bitcoin-led periods where altcoins lag, and sharp reversals of the leaders.",
+    },
     "swarm": {
         "title": "Swarm",
         "idea": "A team of strategies (the specialists) managed by an allocator. Each specialist keeps a "
@@ -160,8 +188,8 @@ PARAM_HELP: dict[str, str] = {
     "fast": "short average length, in bars",
     "slow": "long average length, in bars",
     "window": "averaging window, in bars",
-    "entry_z": "buy when the price is this many standard deviations below average",
-    "exit_z": "sell when the price is this many standard deviations from average",
+    "entry_z": "open a trade when the price (or a pair's gap) is this many standard deviations from normal",
+    "exit_z": "close it once it is back within this many standard deviations",
     "seed": "random seed (the same seed repeats the same trades)",
     "trade_prob": "chance of trading each asset on each bar",
     "trend_days": "length of the anchor's trend average, in days",
@@ -198,6 +226,13 @@ PARAM_HELP: dict[str, str] = {
     "warmup_days": "days the AI waits before its first decision",
     "rebalance_threshold": "skip trades smaller than this share of the portfolio",
     "anonymize": "1 = hide asset names and price levels from the AI",
+    "max_leverage": "largest total exposure, longs plus shorts, as a multiple of the portfolio (2 = 2x)",
+    "allow_short": "1 = short in downtrends, 0 = stay flat",
+    "n_pairs": "how many coin/Bitcoin pairs it watches",
+    "stop_z": "close a pair trade if the gap stretches beyond this many standard deviations",
+    "beta_days": "days used to measure how much each coin moves with Bitcoin",
+    "long_exposure": "total size of the longs, as a multiple of the portfolio",
+    "short_losers": "1 = also short the weakest coins",
 }
 
 _ALLOCATORS = {
@@ -232,6 +267,8 @@ def explain(spec: str) -> dict[str, Any]:
         rule = _sentence(describe(agent)) + "".join(f" {x}" for x in _limits(agent))
     else:
         rule = " ".join((type(agent).__doc__ or "").split("\n\n")[0].split())
+        if isinstance(agent, LeveragedStrategy):
+            rule = _sentence(rule) + f" Total exposure is capped at {agent.max_leverage:g}x the portfolio."
     return _out(spec, key, OVERVIEWS[key], _sentence(rule), params, kind="strategy")
 
 

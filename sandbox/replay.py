@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import math
 import traceback
-from dataclasses import asdict, dataclass, field
+import bisect
+from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from typing import Any, Mapping, Sequence
 
@@ -31,7 +32,12 @@ from .types import (
     Order,
     Rejection,
     Side,
+    Direction,
+    FillKind,
 )
+
+
+DAY_MS = 86_400_000
 
 
 class ReplaySnapshot:
@@ -44,11 +50,11 @@ class ReplaySnapshot:
     symbols trading at this bar, and each symbol's history starts at its first real bar.
     """
 
-    __slots__ = ("_candles", "_index", "_starts", "symbols", "time", "bars_per_day", "bars_per_year")
+    __slots__ = ("_candles", "_index", "_starts", "symbols", "time", "bars_per_day", "bars_per_year", "perps")
 
     def __init__(self, candles: Mapping[str, Sequence[Candle]], symbols: tuple[str, ...], index: int,
                  bars_per_day: float | None = None, bars_per_year: float | None = None,
-                 starts: Mapping[str, int] | None = None):
+                 starts: Mapping[str, int] | None = None, perps: frozenset[str] | None = None):
         self._candles = candles
         self._index = index
         self._starts = starts
@@ -56,6 +62,9 @@ class ReplaySnapshot:
         self.time = candles[symbols[0]][index].open_time
         self.bars_per_day = bars_per_day
         self.bars_per_year = bars_per_year
+        # Symbols with a perpetual-futures market now (they can be shorted or levered),
+        # or None when the run has no funding data (no restriction).
+        self.perps = perps
 
     def _series(self, symbol: str) -> Sequence[Candle]:
         try:
@@ -152,12 +161,14 @@ def run_backtest(
     listed: Mapping[str, Sequence[bool]] | None = None,
     min_history_bars: int = 0,
     split_time: int | None = None,
+    funding: Mapping[str, Sequence[tuple[int, float]]] | None = None,
 ) -> BacktestResult:
     """Replay `candles` for every agent and score them.
 
     Bars before `start_index` are history only (visible to agents, not traded or scored).
     `listed`, `min_history_bars`: a universe run, see Simulation. `split_time`: also score the
     bars before and from that time separately (in-sample / out-of-sample), see `result`.
+    `funding`: perpetual-futures funding rates per symbol, see Simulation.
 
     `candles` maps symbol -> bars, all with identical open_time sequences
     (use sandbox.data.load_aligned). Each agent gets its own account.
@@ -168,7 +179,8 @@ def run_backtest(
     if len(next(iter(candles.values()))) - start_index < 2:
         raise ValueError("Need at least 2 bars after the warmup to run a backtest")
     sim = Simulation(candles, agents, bars_per_year=bars_per_year, starting_cash=starting_cash, cost=cost,
-                     benchmark=benchmark, start_index=start_index, listed=listed, min_history_bars=min_history_bars)
+                     benchmark=benchmark, start_index=start_index, listed=listed, min_history_bars=min_history_bars,
+                     funding=funding)
     sim.run(decide_on_last=False)  # orders after the final bar could never fill
     return sim.result(split_time=split_time)
 
@@ -188,6 +200,14 @@ class Simulation:
     leaves after its last. Orders on a bar that is not real are rejected; anything still
     held in a symbol after its last real bar is sold at that bar's close (it was delisted).
     The benchmark defaults to holding the first symbol.
+
+    Funding (`funding` given, symbol -> [(time ms, rate)], e.g. from data.download_funding):
+    leveraged positions are treated as perpetual futures. For every funding time inside a bar,
+    longs pay and shorts receive rate x the position's value at that bar's close (the reverse
+    when the rate is negative), taken from or added to the position's margin, which moves its
+    liquidation price; a position whose margin runs out is liquidated. A symbol can only be
+    levered or shorted from its first funding time (when its perpetual market opened); symbols
+    without funding data can't be at all. Without `funding`, positions pay no funding.
     """
 
     def __init__(
@@ -202,8 +222,12 @@ class Simulation:
         benchmark: str | None = None,
         listed: Mapping[str, Sequence[bool]] | None = None,
         min_history_bars: int = 0,
+        funding: Mapping[str, Sequence[tuple[int, float]]] | None = None,
     ):
         symbols = _validate(candles, agents, min_bars=0)
+        self._funding = None if funding is None else {
+            s: sorted((int(t), float(r)) for t, r in funding.get(s, ())) for s in symbols}
+        self._funding_times = None if funding is None else {s: [t for t, _ in v] for s, v in self._funding.items()}
         self._listed, self._first, self._last = _check_listed(listed, candles, symbols)
         if not (isinstance(min_history_bars, int) and min_history_bars >= 0):
             raise ValueError("min_history_bars must be an int >= 0")
@@ -227,7 +251,9 @@ class Simulation:
         self._candles: dict[str, list[Candle]] = {s: list(candles[s]) for s in symbols}
         self._broker = Broker(cost)
         n_agents = len(self.agents)
-        self.accounts = [Account(a.name, starting_cash) for a in self.agents]
+        self.accounts = [Account(a.name, starting_cash, cross_margin=bool(getattr(a, "cross_margin", False)))
+                         for a in self.agents]
+        self.funding_paid = [0.0] * len(self.agents)  # net funding paid per agent (negative = received)
         # Each agent's own record of closed bars; its snapshots read only from this.
         self._seen: list[dict[str, list[Candle]]] = [{s: [] for s in symbols} for _ in range(n_agents)]
         self.curves: list[list[tuple[int, float]]] = [[] for _ in range(n_agents)]
@@ -277,6 +303,7 @@ class Simulation:
         closes = {s: bars[s].close for s in symbols}
         universe = self._listed is not None
         visible = self._visible(i) if universe else symbols
+        perps = None if self._funding is None else frozenset(s for s in visible if self._has_perp(s, time))
 
         for k, agent in enumerate(self.agents):
             account, errors = self.accounts[k], self.errors[k]
@@ -285,6 +312,8 @@ class Simulation:
                     _call(agent.on_fill, errors, "on_fill", fill)
             for order in self._pending[k]:
                 reason = self._untradable(account, order, i) if universe else None
+                if reason is None and isinstance(order, OpenPosition) and not self._has_perp(order.symbol, time):
+                    reason = f"{order.symbol} has no perpetual futures market at this time (can't lever or short)"
                 if reason is not None:
                     _call(agent.on_reject, errors, "on_reject", _reject(account, order, time, reason))
                     continue
@@ -297,14 +326,18 @@ class Simulation:
 
             for fill in self._broker.check_liquidations(account, bars, time):
                 _call(agent.on_fill, errors, "on_fill", fill)
+            if self._funding is not None and account.positions:
+                for fill in self._charge_funding(k, account, bars, i, time):
+                    _call(agent.on_fill, errors, "on_fill", fill)
 
+            account.marks = closes
             self.curves[k].append((time, account.equity(closes)))
             self._in_market[k].append(bool(account.holdings or account.positions))
 
             if decide:
                 self._seen[k] = _reveal(self._seen[k], candles, symbols, i)
                 snapshot = ReplaySnapshot(self._seen[k], visible, i, self._bars_per_day(), self.bars_per_year,
-                                          self._first if universe else None)
+                                          self._first if universe else None, perps)
                 orders = _call(agent.decide, errors, f"decide@{time}", snapshot, account.view(closes))
                 self._pending[k] = _check_orders(orders, errors, time)
         self.next_index += 1
@@ -334,6 +367,47 @@ class Simulation:
 
         j = _split_at(bench_curve, split_time)
         return {"split_time": split_time, "in_sample": side(None, j), "out_of_sample": side(max(j - 1, 0), None)}
+
+    def _has_perp(self, symbol: str, time: int) -> bool:
+        """Whether `symbol` had a perpetual futures market at `time` (always, without funding data)."""
+        if self._funding_times is None:
+            return True
+        times = self._funding_times.get(symbol)
+        return bool(times) and times[0] <= time
+
+    def _charge_funding(self, k: int, account: Account, bars: Mapping[str, Candle], i: int, time: int) -> list[Fill]:
+        """Apply the funding payments falling inside bar i to account k's positions."""
+        end = self._candles[self.symbols[0]][i + 1].open_time if i + 1 < self.n_bars else (
+            time + round(DAY_MS / (self._bars_per_day() or 1.0)))
+        fills = []
+        for position_id in sorted(account.positions):
+            p = account.positions[position_id]
+            times = self._funding_times.get(p.symbol) or []
+            lo, hi = bisect.bisect_left(times, max(time, p.opened_at)), bisect.bisect_left(times, end)
+            rate = sum(r for _, r in self._funding[p.symbol][lo:hi])
+            if not rate:
+                continue
+            value = p.quantity * bars[p.symbol].close
+            paid = rate * value if p.direction == Direction.LONG else -rate * value
+            self.funding_paid[k] += paid
+            # Paid from the position's margin, which may go below zero while unrealized profit
+            # covers it: like an exchange, it is liquidated only once margin + unrealized P&L
+            # falls to the maintenance requirement, i.e. the close crosses the new liquidation price.
+            margin = p.margin - paid
+            m = self.cost.maintenance_rate
+            long = p.direction == Direction.LONG
+            liq = (p.entry_price * (1 + m) - margin / p.quantity if long
+                   else p.entry_price * (1 - m) + margin / p.quantity)
+            close = bars[p.symbol].close
+            if not account.cross_margin and ((close <= liq) if long else (close >= liq)):
+                del account.positions[position_id]
+                fill = Fill(time, FillKind.LIQUIDATION, p.symbol, p.quantity, close, 0.0,
+                            realized_pnl=-p.margin, position_id=position_id)
+                account.fills.append(fill)
+                fills.append(fill)
+                continue
+            account.positions[position_id] = replace(p, margin=margin, liquidation_price=liq)
+        return fills
 
     def _visible(self, i: int) -> tuple[str, ...]:
         """Symbols agents see after bar i: listed long enough, and not past their last real bar."""
@@ -411,6 +485,8 @@ class Simulation:
             # (live mode) never piles up copies of the same error.
             summary_errors: list[str] = []
             extra = _call(agent.summary, summary_errors, "summary") or {}
+            if self._funding is not None:
+                extra = {**extra, "funding_paid": round(self.funding_paid[k], 6)}
             results.append(AgentResult(
                 name=agent.name,
                 metrics=compute_metrics(self.curves[k], self.accounts[k].fills, self.bars_per_year,

@@ -7,7 +7,7 @@ def test_registry_builds_every_agent_with_defaults():
     assert set(REGISTRY) == {
         "buy_and_hold", "random", "sma_crossover", "mean_reversion", "dual_momentum", "inverse_vol",
         "sma_trend", "rsi_reversion", "bollinger_reversion", "macd_trend", "risk_parity", "vol_target_trend",
-        "btc_regime", "alt_season", "xs_momentum", "breakout",
+        "btc_regime", "alt_season", "xs_momentum", "breakout", "levered_trend", "pairs", "hedged_momentum",
     }
     for key, factory in REGISTRY.items():
         assert make_agent(key).name == factory().name == factory.__name__

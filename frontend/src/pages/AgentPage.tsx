@@ -47,7 +47,7 @@ function AgentView({ runId, agent, run }: { runId: string; agent: AgentDetail; r
           <IssueBadge errors={agent.errors.length} rejections={agent.rejections_total} />
         </h1>
       </div>
-      <MetricTiles metrics={agent.metrics} benchmark={run?.benchmark ?? null} />
+      <MetricTiles metrics={agent.metrics} benchmark={run?.benchmark ?? null} fundingPaid={agent.extra.funding_paid} />
       <AgentCurves name={agent.name} curve={agent.equity_curve} benchmark={run?.benchmark_curve ?? null} />
       <ProblemsCard rejections={agent.rejections} total={agent.rejections_total} errors={agent.errors} />
       {agent.kind === "swarm" && <SwarmSection extra={extra} endTime={endTime} />}

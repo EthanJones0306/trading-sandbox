@@ -63,7 +63,9 @@ class OpenPosition:
 
 @dataclass(frozen=True)
 class ClosePosition:
+    """Close a leveraged position: all of it, or `quantity` units of it (a partial close)."""
     position_id: int
+    quantity: float | None = None
 
 
 Order = Union[MarketOrder, OpenPosition, ClosePosition]
