@@ -50,12 +50,16 @@ class ReplaySnapshot:
     symbols trading at this bar, and each symbol's history starts at its first real bar.
     """
 
-    __slots__ = ("_candles", "_index", "_starts", "symbols", "time", "bars_per_day", "bars_per_year", "perps")
+    __slots__ = ("_candles", "_index", "_starts", "_funding", "_funding_times", "_funding_end", "symbols", "time",
+                 "bars_per_day", "bars_per_year", "perps")
 
     def __init__(self, candles: Mapping[str, Sequence[Candle]], symbols: tuple[str, ...], index: int,
                  bars_per_day: float | None = None, bars_per_year: float | None = None,
-                 starts: Mapping[str, int] | None = None, perps: frozenset[str] | None = None):
+                 starts: Mapping[str, int] | None = None, perps: frozenset[str] | None = None,
+                 funding: tuple | None = None):
         self._candles = candles
+        # (rates by symbol, their times, end of this bar): funding paid up to now, see `funding`
+        self._funding, self._funding_times, self._funding_end = funding or (None, None, None)
         self._index = index
         self._starts = starts
         self.symbols = symbols
@@ -74,6 +78,16 @@ class ReplaySnapshot:
 
     def price(self, symbol: str) -> float:
         return self._series(symbol)[self._index].close
+
+    def funding(self, symbol: str, days: float) -> list[tuple[int, float]]:
+        """Funding rates of `symbol`'s perpetual future paid in the last `days` days, up to the end
+        of the latest closed bar, as (time ms, rate), oldest first. [] without funding data."""
+        if self._funding is None:
+            return []
+        times = self._funding_times.get(symbol) or []
+        lo = bisect.bisect_left(times, self._funding_end - days * DAY_MS)
+        hi = bisect.bisect_left(times, self._funding_end)
+        return list(self._funding[symbol][lo:hi])
 
     def history(self, symbol: str, lookback: int | None = None) -> Sequence[Candle]:
         series = self._series(symbol)
@@ -304,6 +318,7 @@ class Simulation:
         universe = self._listed is not None
         visible = self._visible(i) if universe else symbols
         perps = None if self._funding is None else frozenset(s for s in visible if self._has_perp(s, time))
+        funding_view = None if self._funding is None else (self._funding, self._funding_times, self._bar_end(i, time))
 
         for k, agent in enumerate(self.agents):
             account, errors = self.accounts[k], self.errors[k]
@@ -337,7 +352,7 @@ class Simulation:
             if decide:
                 self._seen[k] = _reveal(self._seen[k], candles, symbols, i)
                 snapshot = ReplaySnapshot(self._seen[k], visible, i, self._bars_per_day(), self.bars_per_year,
-                                          self._first if universe else None, perps)
+                                          self._first if universe else None, perps, funding_view)
                 orders = _call(agent.decide, errors, f"decide@{time}", snapshot, account.view(closes))
                 self._pending[k] = _check_orders(orders, errors, time)
         self.next_index += 1
@@ -375,10 +390,15 @@ class Simulation:
         times = self._funding_times.get(symbol)
         return bool(times) and times[0] <= time
 
+    def _bar_end(self, i: int, time: int) -> int:
+        """When bar i ends: the next bar's open, or one bar's length after its open for the last bar."""
+        if i + 1 < self.n_bars:
+            return self._candles[self.symbols[0]][i + 1].open_time
+        return time + round(DAY_MS / (self._bars_per_day() or 1.0))
+
     def _charge_funding(self, k: int, account: Account, bars: Mapping[str, Candle], i: int, time: int) -> list[Fill]:
         """Apply the funding payments falling inside bar i to account k's positions."""
-        end = self._candles[self.symbols[0]][i + 1].open_time if i + 1 < self.n_bars else (
-            time + round(DAY_MS / (self._bars_per_day() or 1.0)))
+        end = self._bar_end(i, time)
         fills = []
         for position_id in sorted(account.positions):
             p = account.positions[position_id]

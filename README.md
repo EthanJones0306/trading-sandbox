@@ -143,6 +143,23 @@ Three strategies trade long and short with leverage, as perpetual futures:
     --agents levered_trend "levered_trend:allow_short=0" pairs hedged_momentum "hedged_momentum:short_losers=1"
 ```
 
+**Basis trade (`basis_trade`).** Cash and carry: it buys a coin on spot and shorts the same quantity of its
+perpetual future.
+- **How it earns:** the two legs cancel out price moves, and the short collects funding.
+- **Which coins:** it holds the `n_assets` coins with the best funding over the last 7 days, among the
+  `universe_size` most traded. With the defaults (1 and 1), that's Bitcoin only.
+- **When it's in:** it enters at `min_apr` (5% a year) and leaves below `exit_apr` (0%). Otherwise it waits in cash.
+- **Sizing:** about 81% of the portfolio goes in each leg. Spot pays for itself, and the rest backs the short's
+  margin and fees. Spot counts as collateral at 90%, as on exchanges with portfolio margin.
+- **Caveat:** perpetual prices are taken to equal spot, so the real trade's day-to-day basis wobble isn't
+  modelled. That makes its volatility look smaller and its Sharpe look much higher than they would be.
+
+```bash
+.venv/bin/python -m sandbox run --universe --funding --symbols $COINS --interval 1d --start 2018-07-01 \
+    --end 2026-11-07 --warmup-days 300 --split 2023-01-01 \
+    --agents basis_trade "basis_trade:min_apr=-10,exit_apr=-10" "basis_trade:n_assets=3,universe_size=10"
+```
+
 **Funding.** `download --funding` stores each coin's Binance perpetual-futures funding history, and
 `run --funding` charges it:
 - **Payments:** every 8 hours, longs pay shorts the funding rate times the position's value (the reverse when the

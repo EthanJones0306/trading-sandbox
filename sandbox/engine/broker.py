@@ -101,9 +101,10 @@ class Broker:
         liquidation price. Records the fills on the account and returns them.
 
         With cross margin, the account is liquidated as a whole instead: when its equity, with
-        every position at the worst price of its bar (low for longs, high for shorts, a
-        conservative test), no longer covers the maintenance margin of all positions, every
-        position is closed and the account's cash is lost, as on an exchange.
+        each symbol at the worst price of its bar for the account's net exposure to it (low if
+        net long, high if net short), no longer covers the maintenance margin of all positions,
+        every position is closed and the account's cash is lost, as on an exchange. Spot
+        holdings count toward that equity and are kept.
         """
         if account.cross_margin:
             return self._check_cross(account, bars, time)
@@ -125,21 +126,30 @@ class Broker:
     def _check_cross(self, account: Account, bars: Mapping[str, Candle], time: int) -> list[Fill]:
         if not account.positions:
             return []
-        worst, maintenance = account.cash, 0.0
+        # Each symbol at the extreme of its bar that hurts the account's NET exposure to it
+        # (spot + longs - shorts): the low if net long, the high if net short. A hedge (spot long
+        # with a perpetual short) is valued at one price, not at two contradictory extremes.
+        net: dict[str, float] = {}
+        for h in account.holdings.values():
+            net[h.symbol] = net.get(h.symbol, 0.0) + h.quantity
         for p in account.positions.values():
-            bar = bars.get(p.symbol)
-            if bar is None:
-                return []
-            price = bar.low if p.direction == Direction.LONG else bar.high
+            net[p.symbol] = net.get(p.symbol, 0.0) + (p.quantity if p.direction == Direction.LONG else -p.quantity)
+        if any(symbol not in bars for symbol in net):
+            return []
+        worst_price = {s: bars[s].low if x >= 0 else bars[s].high for s, x in net.items()}
+        worst, maintenance = account.cash, 0.0
+        for h in account.holdings.values():
+            worst += h.quantity * worst_price[h.symbol]
+        for p in account.positions.values():
+            price = worst_price[p.symbol]
             worst += p.margin + position_pnl(p, price)
             maintenance += self.cost.maintenance_rate * p.quantity * price
-        worst += sum(h.quantity * bars[h.symbol].low for h in account.holdings.values() if h.symbol in bars)
         if worst > maintenance:
             return []
         fills = []
         for position_id in sorted(account.positions):
             p = account.positions.pop(position_id)
-            price = bars[p.symbol].low if p.direction == Direction.LONG else bars[p.symbol].high
+            price = worst_price[p.symbol]
             fills.append(Fill(time, FillKind.LIQUIDATION, p.symbol, p.quantity, price, 0.0,
                               realized_pnl=position_pnl(p, price), position_id=p.id))
         account.cash = 0.0
@@ -211,6 +221,10 @@ class Broker:
             return Rejection(time, order, f"leverage must be a finite number >= 1, got {leverage!r}")
         long = order.direction == Direction.LONG
         price = self._price_paying(bar.open) if long else self._price_receiving(bar.open)
+        if order.quantity is not None:
+            if not _is_positive(order.quantity):
+                return Rejection(time, order, f"quantity must be a finite number > 0, got {order.quantity!r}")
+            margin = order.quantity * price / leverage
         liq = liquidation_price(order.direction, price, leverage, self.cost.maintenance_rate)
         if (liq >= bar.open) if long else (liq <= bar.open):
             return Rejection(
@@ -232,7 +246,7 @@ class Broker:
             id=account.next_position_id(),
             symbol=order.symbol,
             direction=order.direction,
-            quantity=notional / price,
+            quantity=order.quantity if order.quantity is not None else notional / price,
             entry_price=price,
             leverage=leverage,
             margin=margin,

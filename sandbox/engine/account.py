@@ -15,6 +15,11 @@ from sandbox.types import (
 )
 
 
+# Share of spot holdings' value that counts as collateral for new positions under cross margin
+# (exchanges apply a haircut of about 5-10% for majors like BTC and ETH).
+SPOT_COLLATERAL = 0.9
+
+
 def position_pnl(position: LeveragedPosition, price: float) -> float:
     """Unrealized P&L of a leveraged position at `price` (before fees)."""
     if position.direction == Direction.LONG:
@@ -71,11 +76,14 @@ class Account:
 
     def free_margin(self) -> float:
         """What new positions can be opened against: cash, plus (with cross margin) the open
-        positions' unrealized P&L at the latest marks, which an exchange counts as balance."""
+        positions' unrealized P&L at the latest marks, which an exchange counts as balance, and
+        spot holdings as collateral at SPOT_COLLATERAL of their value (portfolio margin). Without
+        marks yet, holdings count at their cost."""
         if not self.cross_margin:
             return self.cash
-        return self.cash + sum(position_pnl(p, self.marks.get(p.symbol, p.entry_price))
-                               for p in self.positions.values())
+        pnl = sum(position_pnl(p, self.marks.get(p.symbol, p.entry_price)) for p in self.positions.values())
+        spot = sum(h.quantity * self.marks.get(h.symbol, h.avg_price) for h in self.holdings.values())
+        return self.cash + pnl + SPOT_COLLATERAL * spot
 
     def view(self, prices: Mapping[str, float]) -> PortfolioView:
         """Read-only snapshot; mutating it cannot affect the account."""

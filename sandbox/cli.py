@@ -14,6 +14,7 @@ from . import data
 from .data.intervals import calendar
 from .envfile import load_env_file
 from .agents import REGISTRY, make_agent
+from .agents.basis_trade import BasisTrade
 from .agents.llm import DEFAULT_MODEL, LLMAgent
 from .llm import PROVIDERS, parse_fallbacks
 from .portfolio import WeightStrategy
@@ -233,7 +234,7 @@ def build_agent(spec: str, args) -> Agent:
         return build_swarm_agent(params, args)
     if key != "llm":
         agent = make_agent(spec)
-        if isinstance(agent, (WeightStrategy, LeveragedStrategy)):  # size orders for the run's actual costs
+        if isinstance(agent, (WeightStrategy, LeveragedStrategy, BasisTrade)):  # size orders for the run's costs
             agent.cost_rate = (args.fee_bps + args.slippage_bps) / 10_000
         return agent
     kwargs = _parse_params(params, LLM_PARAMS, "llm")
@@ -550,7 +551,7 @@ def daily_schedules(agents: list, specs: Sequence[str], bars_per_day: float, arg
             agent = build_agent(f"{key}:{params + ',' if params.strip() else ''}decide_every={per_day}", args)
         elif isinstance(agent, WeightStrategy) and "rebalance_every" not in spec:
             agent.policy.every = per_day
-        elif isinstance(agent, LeveragedStrategy) and "rebalance_every" not in spec:
+        elif isinstance(agent, (LeveragedStrategy, BasisTrade)) and "rebalance_every" not in spec:
             agent.rebalance_every = per_day
         out.append(agent)
     return out

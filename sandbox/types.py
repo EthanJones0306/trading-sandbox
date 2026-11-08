@@ -59,6 +59,9 @@ class OpenPosition:
     direction: Direction
     margin: float  # must be > 0
     leverage: float = 2.0  # must be >= 1
+    # Optional: open exactly this many units instead; the margin is then quantity x fill price /
+    # leverage (e.g. to hedge a spot holding unit for unit). `margin` is ignored when it is set.
+    quantity: float | None = None
 
 
 @dataclass(frozen=True)

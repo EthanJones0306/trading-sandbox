@@ -155,6 +155,16 @@ OVERVIEWS: dict[str, dict[str, str]] = {
         "works": "Altcoin seasons and strong rotations, even in falling markets.",
         "struggles": "Bitcoin-led periods where altcoins lag, and sharp reversals of the leaders.",
     },
+    "basis_trade": {
+        "title": "Basis trade (cash and carry)",
+        "idea": "Buys a coin on spot and shorts the same amount of its perpetual future. The two legs cancel out "
+                "price moves, so it doesn't care where the market goes; it earns the funding that leveraged "
+                "longs pay shorts, which is positive most of the time. One of the classic crypto quant trades. "
+                "It only holds coins whose recent funding is worth at least 5% a year, otherwise it waits in cash.",
+        "works": "Bull markets, when traders pay high funding to hold leveraged longs.",
+        "struggles": "Quiet or bearish markets with low or negative funding, and the price gap between spot and "
+                     "futures moving against it (not modelled here: futures are priced at spot).",
+    },
     "swarm": {
         "title": "Swarm",
         "idea": "A team of strategies (the specialists) managed by an allocator. Each specialist keeps a "
@@ -233,6 +243,10 @@ PARAM_HELP: dict[str, str] = {
     "beta_days": "days used to measure how much each coin moves with Bitcoin",
     "long_exposure": "total size of the longs, as a multiple of the portfolio",
     "short_losers": "1 = also short the weakest coins",
+    "n_assets": "how many coins it carries at once",
+    "cost_rate": "trading cost assumed when sizing orders (the run sets it from its fees and slippage)",
+    "min_apr": "enter a coin when its recent funding is worth at least this a year (0.05 = 5%)",
+    "exit_apr": "leave a coin when its recent funding drops below this a year",
 }
 
 _ALLOCATORS = {
