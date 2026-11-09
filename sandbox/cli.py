@@ -90,6 +90,9 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=8765)
     serve.set_defaults(handler=_cmd_serve)
     _live_parser(sub)
+    from .research.commands import add_parser as research_parser
+
+    research_parser(sub)
     return p
 
 

@@ -21,8 +21,20 @@ from dataclasses import asdict, dataclass
 from statistics import fmean, stdev
 from typing import Callable, Sequence
 
-from sandbox.agents.indicators import recent_daily_closes, sma
 from sandbox.types import MarketSnapshot
+
+
+def recent_daily_closes(market, symbol, bars_per_day, n_days):
+    # Imported on use: sandbox.agents imports this module, so importing it at the top would loop.
+    from sandbox.agents.indicators import recent_daily_closes as closes
+
+    return closes(market, symbol, bars_per_day, n_days)
+
+
+def sma(values, n):
+    from sandbox.agents.indicators import sma as average
+
+    return average(values, n)
 
 REGIMES = ("risk_off", "anchor_led", "broad", "unknown")
 

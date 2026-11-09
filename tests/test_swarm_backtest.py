@@ -126,7 +126,8 @@ def test_end_to_end_on_synthetic_data():
 @pytest.mark.skipif(not os.path.exists(DB), reason="no data/market.db")
 def test_end_to_end_on_real_data():
     with CandleStore(DB) as store:
-        symbols = store.symbols("1h")
+        # The coins this test was written for; others (e.g. a recent listing) would shorten the overlap.
+        symbols = [s for s in ("BTCUSDT", "ETHUSDT", "SOLUSDT") if s in store.symbols("1h")]
         if not symbols:
             pytest.skip("no hourly data in data/market.db")
         data = load_aligned(store, symbols, "1h")

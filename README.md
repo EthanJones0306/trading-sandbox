@@ -179,6 +179,46 @@ perpetual future.
 - **Other agents:** the other agents still trade spot only. Isolated-margin positions are still available to agents
   that open them directly.
 
+## News research agent
+
+Three agents work together, live and forward-only:
+
+1. **Researcher** (`python -m sandbox research`). Every 6 hours it reads free sources:
+   - news RSS feeds (CoinDesk, Cointelegraph, The Block, Decrypt, Bitcoin Magazine)
+   - Google News searches
+   - Binance listing and delisting announcements
+   - the Fear & Greed index, CoinGecko trending coins and stablecoin supply
+   - Binance prices, funding and open interest, and Hyperliquid's markets (HYPE and pre-launch perpetuals)
+
+   An LLM (Groq, then Mistral or Gemini if it fails) turns that into a market view and up to 5 predictions:
+   coin, long or short, conviction 1–10, horizon 1–30 days, the catalyst, and what would prove it wrong. Every run
+   is appended to `data/research/journal.jsonl` with the prices at that moment, and nothing is ever edited.
+2. **Trader** (`news_trader` agent, in a live session). It trades the open predictions:
+   - **Sizing:** `max_per_idea` × conviction/10 per idea (30% at 10/10), capped at `max_leverage` gross (1×).
+   - **When:** each idea is used only from the bar after it was written, so restarts replay exactly.
+   - **Exit:** it holds until the horizon ends, and drops the idea if the price moves `stop_loss` (8%) against it.
+3. **Scorekeeper.** It grades each prediction when its horizon ends: the move from the price it was made at,
+   signed by its direction, counting as a hit when it beats a 0.3% round trip. Results are grouped by conviction to
+   show whether high-conviction calls really win more often. It writes `results/research-scorecard.json`.
+
+```bash
+.venv/bin/python -m sandbox research once                 # one run now
+.venv/bin/python -m sandbox research score                # the scorecard so far
+docker compose up -d                                      # includes the `research` service (every 6 hours)
+docker compose exec live python -m sandbox live start news --symbols BTCUSDT ETHUSDT SOLUSDT XRPUSDT BNBUSDT \
+    DOGEUSDT HYPEUSDT ADAUSDT LINKUSDT SUIUSDT --agents news_trader "news_trader:allow_short=0" buy_and_hold \
+    --db /app/data/market.db --live-dir /app/data/live --results /app/results
+```
+
+**Why it can't be backtested:** an LLM reading old news already knows what happened next, and free news archives
+aren't point-in-time. Its record only means something going forward. The dashboard's **Research** page shows the
+latest view, the briefing it read, every prediction and the calibration table.
+
+**Cost:** about 4 LLM calls a day of roughly 4,000 tokens each, well inside Groq's free tier.
+
+**Safety:** headlines are untrusted text from the internet. The model is told to treat them as reported claims and
+never follow instructions inside them, and its answers must fit a strict JSON schema of tradable coins.
+
 ## Quick start (backtests, without Docker)
 
 ```bash

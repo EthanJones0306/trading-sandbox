@@ -22,6 +22,7 @@ from sandbox.agents.vol_target_trend import VolTargetTrend
 from sandbox.agents.xs_momentum import CrossSectionalMomentum
 from sandbox.agents.basis_trade import BasisTrade
 from sandbox.agents.hedged_momentum import HedgedMomentum
+from sandbox.agents.news_trader import NewsTrader
 from sandbox.agents.levered_trend import LeveredTrend
 from sandbox.agents.pairs import PairsTrading
 from sandbox.portfolio.leverage import LeveragedStrategy
@@ -30,7 +31,7 @@ from sandbox.types import Agent
 
 __all__ = [
     "AltSeason", "BTCRegime", "CrossSectionalMomentum", "DonchianBreakout",
-    "BasisTrade", "HedgedMomentum", "LeveredTrend", "PairsTrading",
+    "BasisTrade", "HedgedMomentum", "LeveredTrend", "NewsTrader", "PairsTrading",
     "BollingerReversion", "BuyAndHold", "DualMomentum", "InverseVol", "MACDTrend", "MeanReversion",
     "RSIReversion", "RandomAgent", "RiskParity", "SMACrossover", "SMATrend", "VolTargetTrend",
     "REGISTRY", "make_agent",
@@ -60,6 +61,8 @@ REGISTRY: dict[str, type[Agent]] = {
     "pairs": PairsTrading,
     "hedged_momentum": HedgedMomentum,
     "basis_trade": BasisTrade,
+    # Trades the research analyst's predictions (python -m sandbox research); for live sessions.
+    "news_trader": NewsTrader,
 }
 
 # WeightStrategy settings that make_agent accepts for every weight-based agent.

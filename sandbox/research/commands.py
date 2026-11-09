@@ -1,0 +1,123 @@
+"""`python -m sandbox research ...`: run the news analyst once, on a schedule, or just score it."""
+from __future__ import annotations
+
+import signal
+import threading
+import time
+from datetime import datetime, timezone
+from typing import Callable
+
+from sandbox.research.journal import DAY_MS, append_entry, predictions, read_entries
+from sandbox.research.score import update_scorecard
+
+DEFAULT_COINS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT", "HYPEUSDT", "ADAUSDT",
+                 "LINKUSDT", "SUIUSDT")
+DEFAULT_QUERIES = ("Hyperliquid", "bitcoin ETF", "crypto regulation", "stablecoin")
+
+
+def _caller(args):
+    from sandbox.cli import llm_fallbacks
+    from sandbox.llm import make_caller
+
+    extra = {} if args.llm_provider == "anthropic" else {"json_mode": "schema"}
+    return make_caller(args.llm_provider, model=args.llm_model, effort=args.llm_effort, max_tokens=4000,
+                       use_fallbacks=False, cache_dir=None, fallback_providers=llm_fallbacks(args), **extra)
+
+
+def run_once(args, log: Callable[[str], None] = print, collect=None, caller=None) -> dict:
+    """Collect sources, ask the analyst, append to the journal, update the scorecard. Returns the entry."""
+    from sandbox.news.sources import collect as default_collect
+    from sandbox.research.analyst import analyze
+
+    coins = [c.upper() for c in args.coins]
+    now = int(time.time() * 1000)
+    open_preds = [p for p in predictions(read_entries(args.journal)) if p["made"] <= now < p["expires"]]
+    snap = (collect or default_collect)(symbols=coins, queries=args.queries, hours=args.hours, log=log)
+    entry = analyze(snap, caller or _caller(args), tradable=coins, open_predictions=open_preds)
+    append_entry(args.journal, entry)
+    stamp = datetime.fromtimestamp(entry["time"] / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    if entry.get("error"):
+        log(f"research {stamp}: analyst failed ({entry['error']})")
+    else:
+        log(f"research {stamp}: {entry['regime']}; {len(entry['predictions'])} prediction(s) from "
+            f"{len(snap.get('headlines', []))} headlines ({entry.get('model')})")
+        for p in entry["predictions"]:
+            log(f"  {p['direction']} {p['asset']} conviction {p['conviction']}, {p['horizon_days']}d: {p['catalyst'][:120]}")
+    if snap.get("errors"):
+        log(f"  sources that failed: {', '.join(snap['errors'])}")
+    try:
+        card = update_scorecard(read_entries(args.journal), args.scorecard)
+        o = card["overall"]
+        if o["n"]:
+            log(f"  scorecard: {o['n']} graded, hit rate {o['hit_rate']:.0%}, average {o['avg_result'] * 100:+.2f}%")
+    except Exception as e:  # scoring needs prices; never lose the run over it
+        log(f"  scorecard not updated: {type(e).__name__}: {e}")
+    return entry
+
+
+def cmd(args) -> int:
+    if args.research_command == "once":
+        entry = run_once(args)
+        return 1 if entry.get("error") else 0
+    if args.research_command == "score":
+        card = update_scorecard(read_entries(args.journal), args.scorecard)
+        o = card["overall"]
+        print(f"{card['predictions']} predictions from {card['runs']} runs; {o['n']} graded"
+              + (f", hit rate {o['hit_rate']:.0%}, average {o['avg_result'] * 100:+.2f}%" if o["n"] else ""))
+        for bucket, s in card["by_conviction"].items():
+            if s["n"]:
+                print(f"  conviction {bucket}: {s['n']} graded, hit rate {s['hit_rate']:.0%}, "
+                      f"average {s['avg_result'] * 100:+.2f}%")
+        return 0
+    return run_forever(args)
+
+
+def run_forever(args, log: Callable[[str], None] = print) -> int:
+    """Run every `--every-hours` (counting from the last journal entry), until SIGTERM or Ctrl-C."""
+    stop = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: stop.set())
+    every = args.every_hours * 3_600_000
+    log(f"research: every {args.every_hours:g}h on {', '.join(args.coins)}; journal {args.journal}")
+    while not stop.is_set():
+        entries = read_entries(args.journal)
+        due = entries[-1]["time"] + every if entries else 0
+        wait = (due - int(time.time() * 1000)) / 1000
+        if wait > 0:
+            stop.wait(min(wait, 3600))
+            continue
+        try:
+            run_once(args, log)
+        except Exception as e:  # keep the loop alive; try again later
+            log(f"research: run failed ({type(e).__name__}: {e}); retrying in 30 minutes")
+            stop.wait(1800)
+    log("research: stopped")
+    return 0
+
+
+def add_parser(sub) -> None:
+    from sandbox.llm import PROVIDERS
+
+    research = sub.add_parser("research", help="News research analyst: predictions, journal and scorecard")
+    cmds = research.add_subparsers(required=True, metavar="research_command", dest="research_command")
+    for name, text in (("once", "collect news and market data, ask the analyst once, update the scorecard"),
+                       ("run", "run every few hours until stopped (the Docker `research` service)"),
+                       ("score", "grade the journal's predictions and print the scorecard")):
+        p = cmds.add_parser(name, help=text)
+        p.add_argument("--journal", default="data/research/journal.jsonl")
+        p.add_argument("--scorecard", default="results/research-scorecard.json")
+        if name == "score":
+            continue
+        p.add_argument("--coins", nargs="+", default=list(DEFAULT_COINS), help="Binance USDT symbols it may predict")
+        p.add_argument("--queries", nargs="*", default=list(DEFAULT_QUERIES), help="Google News searches")
+        p.add_argument("--hours", type=float, default=24, help="headline window in hours (default 24)")
+        p.add_argument("--llm-provider", default="groq", choices=["anthropic", *PROVIDERS])
+        p.add_argument("--llm-model", default=None)
+        p.add_argument("--llm-fallback", nargs="*", default=["mistral", "gemini"], metavar="PROVIDER[=MODEL]")
+        p.add_argument("--llm-effort", default="low", choices=["low", "medium", "high", "xhigh", "max"])
+        if name == "run":
+            p.add_argument("--every-hours", type=float, default=6.0)
+    research.set_defaults(handler=cmd)
+
+
+__all__ = ["DAY_MS", "add_parser", "cmd", "run_once", "run_forever"]

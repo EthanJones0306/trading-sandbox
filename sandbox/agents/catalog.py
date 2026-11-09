@@ -165,6 +165,16 @@ OVERVIEWS: dict[str, dict[str, str]] = {
         "struggles": "Quiet or bearish markets with low or negative funding, and the price gap between spot and "
                      "futures moving against it (not modelled here: futures are priced at spot).",
     },
+    "news_trader": {
+        "title": "News trader",
+        "idea": "Acts on the research analyst: an AI that reads crypto news, exchange announcements, sentiment, "
+                "funding and flows every few hours and writes predictions (coin, long or short, conviction, "
+                "horizon, catalyst, what would prove it wrong). This agent sizes each idea by its conviction, "
+                "holds it until its horizon ends, and drops it if the price moves 8% against it.",
+        "works": "Live, on markets moved by news the analyst catches early.",
+        "struggles": "News that is already priced in, and confident-sounding but wrong reasoning. It can only be "
+                     "judged going forward: the scorekeeper grades every prediction.",
+    },
     "swarm": {
         "title": "Swarm",
         "idea": "A team of strategies (the specialists) managed by an allocator. Each specialist keeps a "
@@ -244,6 +254,9 @@ PARAM_HELP: dict[str, str] = {
     "long_exposure": "total size of the longs, as a multiple of the portfolio",
     "short_losers": "1 = also short the weakest coins",
     "n_assets": "how many coins it carries at once",
+    "max_per_idea": "largest share of the portfolio one prediction can move (scaled by conviction/10)",
+    "min_conviction": "ignore predictions below this conviction (1-10)",
+    "stop_loss": "drop an idea once the price moves this much against it (0.08 = 8%)",
     "cost_rate": "trading cost assumed when sizing orders (the run sets it from its fees and slippage)",
     "min_apr": "enter a coin when its recent funding is worth at least this a year (0.05 = 5%)",
     "exit_apr": "leave a coin when its recent funding drops below this a year",

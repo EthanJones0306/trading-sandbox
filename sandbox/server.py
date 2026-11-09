@@ -7,6 +7,7 @@ results files in `results/`:
   GET /api/runs/<id>                    one run: metrics, downsampled curves, agent extras
   GET /api/runs/<id>/agents/<n>         one agent in detail: fills (paged), rejections, errors
   GET /api/explain?spec=<agent spec>    a plain-English overview of a strategy spec
+  GET /api/research                     the research analyst's scorecard (research-scorecard.json)
                                         query: offset (default 0), limit (default 200, max 1000)
 
 Results files hold every hourly equity point and every fill (often 10-20 MB), so the
@@ -89,6 +90,19 @@ class ResultsStore:
         if path.parent != self.directory or not path.is_file():
             raise NotFound(f"no run {run_id!r}")
         return path
+
+    def research(self) -> dict:
+        """The research scorecard written by `python -m sandbox research`, or NotFound if there is none."""
+        path = self.directory / "research-scorecard.json"
+        try:
+            data = json.loads(path.read_text())
+        except FileNotFoundError:
+            raise NotFound("no research scorecard yet: run `python -m sandbox research once`") from None
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
+            raise BadRequest(f"research scorecard is not readable: {e}") from None
+        if not isinstance(data, dict) or not isinstance(data.get("rows"), list):
+            raise BadRequest("research scorecard is not in the expected format")
+        return data
 
     def load(self, run_id: str) -> dict:
         path = self._path(run_id)
@@ -208,6 +222,8 @@ def make_handler(store: ResultsStore, dist_dir: Path = DIST_DIR):
             try:
                 if path == "/api/runs":
                     return self._json(store.list_runs())
+                if path == "/api/research":
+                    return self._json(store.research())
                 if path == "/api/explain":
                     from sandbox.agents.catalog import explain
 

@@ -118,6 +118,58 @@ export interface ProviderUsage {
 
 export type Weights = Record<string, number>;
 
+/** The research analyst's scorecard (GET /api/research). */
+export interface ResearchStats {
+  n: number;
+  hit_rate: number | null;
+  avg_result: number | null;
+}
+
+export interface ResearchPrediction {
+  id: string;
+  made: number;
+  expires: number;
+  asset: string;
+  direction: "long" | "short";
+  conviction: number;
+  horizon_days: number;
+  catalyst: string;
+  invalidation: string;
+  price: number | null;
+  status: "open" | "scored" | "awaiting price" | "no price";
+  result?: number;
+  result_so_far?: number | null;
+  exit_price?: number;
+  hit?: boolean;
+}
+
+export interface ResearchRun {
+  time: number;
+  provider: string | null;
+  model: string | null;
+  regime: "risk_on" | "neutral" | "risk_off" | null;
+  market_view: string | null;
+  watchlist: string[] | null;
+  fear_greed: number | null;
+  sources: Record<string, number> | null;
+  source_errors: Record<string, string> | null;
+  error: string | null;
+  issues: string[] | null;
+  n_predictions: number;
+  briefing?: string | null;
+}
+
+export interface ResearchScorecard {
+  updated: number;
+  runs: number;
+  predictions: number;
+  overall: ResearchStats;
+  by_conviction: Record<string, ResearchStats>;
+  by_direction: Record<string, ResearchStats>;
+  rows: ResearchPrediction[];
+  recent_runs: ResearchRun[];
+}
+
 /** A plain-English overview of one agent spec (GET /api/explain). */
 export interface StrategyOverview {
   spec: string;
@@ -326,6 +378,8 @@ export const api = {
     }
     return pending;
   },
+
+  research: (signal?: AbortSignal) => getJson<ResearchScorecard>("/api/research", signal),
 
   explain(spec: string): Promise<StrategyOverview> {
     let pending = overviews.get(spec);

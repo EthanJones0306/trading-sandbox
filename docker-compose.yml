@@ -51,3 +51,17 @@ services:
       - ./data:/app/data
       - ./results:/app/results
     stop_grace_period: 90s # the runner exits on SIGTERM after its current step; a Binance retry can take ~60s
+
+  research:
+    <<: *sandbox
+    # News research analyst: every 6 hours it reads news and market data, writes predictions to
+    # data/research/journal.jsonl (the news_trader agent trades them) and updates the scorecard.
+    command: ["python", "-m", "sandbox", "research", "run", "--journal", "/app/data/research/journal.jsonl",
+              "--scorecard", "/app/results/research-scorecard.json"]
+    env_file:
+      - path: .env # LLM API keys (Groq, Mistral, Gemini)
+        required: false
+    volumes:
+      - ./data:/app/data
+      - ./results:/app/results
+    stop_grace_period: 30s
