@@ -7,6 +7,7 @@ Two services share one image (`trading-sandbox:local`):
 | `dashboard` | `python -m sandbox serve` on http://127.0.0.1:8765 (bound to localhost only), reading `./results` read-only |
 | `live` | `python -m sandbox live run --all`: runs every live session, writing `./data` and `./results` |
 | `research` | `python -m sandbox research run`: the news research analyst, every 6 hours (needs LLM keys in `.env`) |
+| `polymarket` | `python -m sandbox polymarket run`: Polymarket paper bets every hour (no account needed) |
 
 ## Prerequisites
 

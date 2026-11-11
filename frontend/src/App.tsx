@@ -3,6 +3,7 @@ import { Layout } from "./components/Layout";
 import { AgentPage } from "./pages/AgentPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { RunPage } from "./pages/RunPage";
+import { PolymarketPage } from "./pages/PolymarketPage";
 import { ResearchPage } from "./pages/ResearchPage";
 import { RunsPage } from "./pages/RunsPage";
 
@@ -15,6 +16,7 @@ export function App() {
           <Route path="runs/:id" element={<RunPage />} />
           <Route path="runs/:id/agents/:index" element={<AgentPage />} />
           <Route path="research" element={<ResearchPage />} />
+          <Route path="polymarket" element={<PolymarketPage />} />
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

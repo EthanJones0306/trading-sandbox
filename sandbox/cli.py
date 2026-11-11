@@ -93,6 +93,9 @@ def _parser() -> argparse.ArgumentParser:
     from .research.commands import add_parser as research_parser
 
     research_parser(sub)
+    from .polymarket.commands import add_parser as polymarket_parser
+
+    polymarket_parser(sub)
     return p
 
 

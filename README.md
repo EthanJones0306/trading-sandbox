@@ -219,6 +219,42 @@ latest view, the briefing it read, every prediction and the calibration table.
 **Safety:** headlines are untrusted text from the internet. The model is told to treat them as reported claims and
 never follow instructions inside them, and its answers must fit a strict JSON schema of tradable coins.
 
+## Polymarket (paper betting)
+
+Polymarket lists Bitcoin and Ethereum price markets that resolve on Binance prices, the data this sandbox
+already uses:
+- **"Above":** the 12:00 ET one-minute close must be above a strike.
+- **"Hit":** any one-minute high or low that day must touch a strike.
+
+A volatility model, the options-pricing maths, gives each one a probability: finishing above for "above", touching
+the strike (reflection principle) for "hit". `sandbox/polymarket` reads Polymarket's public APIs (no account) and:
+
+- **Backtests** the model against the market on every resolved daily market, using only data available at the
+  decision time: 24 hours before an "above" market resolves, 2 hours into a "hit" market's day. It compares Brier
+  scores and paper bets placed when the edge beats Polymarket's taker fee (`0.07 × price × (1 − price)` per share)
+  plus a 1¢ spread.
+- **Paper-bets live** (Docker `polymarket` service, hourly) at the real best ask, with the fee. By default it bets
+  only on daily "hit" markets, the kind the backtest favoured. Bets go to `data/polymarket/bets.jsonl` and are
+  settled on Polymarket's outcome.
+- **Feeds the crowd's odds** on crypto and macro markets into the research analyst's briefing.
+
+```bash
+.venv/bin/python -m sandbox polymarket scan                 # open markets: model vs market
+.venv/bin/python -m sandbox polymarket paper                # one round of paper bets and settlements
+.venv/bin/python -m sandbox polymarket backtest --days 180  # needs hourly BTCUSDT/ETHUSDT in data/market.db
+```
+
+**Backtest results (May–November 2026, 9,242 resolved markets):**
+- **"Hit" markets:** the model was better calibrated than the market (Brier 0.144 vs 0.158 on 1,866 contested
+  markets), and its paper bets made about +12% after fees.
+- **"Above" markets:** the market was better calibrated, and the model's bets lost 12–18%.
+
+**Caveats:**
+- The "hit" edge is only borderline significant (t ≈ 1.9 on 308 coin-days) and swings month to month.
+- Four volatility settings were tried, which makes a lucky winner more likely.
+- The backtest prices are past traded prices, which may not have been available to buy in thin markets.
+- The live paper bets, at real asks, are the real test. Fake money only.
+
 ## Quick start (backtests, without Docker)
 
 ```bash

@@ -96,6 +96,10 @@ def briefing(snap: dict, *, tradable: Sequence[str], open_predictions: Sequence[
         lines.append("Hyperliquid perps (price, 24h, funding/yr, 24h volume): " + "; ".join(
             f"{r['name']} {r['price']:,.6g} {_fmt(r['change_24h_pct'])} {_fmt(r['funding_apr_pct'])} "
             f"${r['volume_24h_usd_m']}m" for r in rows))
+    if snap.get("polymarket"):
+        lines.append("Polymarket odds (crowd probability of YES, 24h volume):")
+        lines += [f"- {m['question']}: {m['yes_pct']}% (${m['volume_24h_usd_k']}k, ends {m['ends']})"
+                  for m in snap["polymarket"]]
     if snap.get("trending"):
         lines.append("CoinGecko trending: " + ", ".join(snap["trending"]))
     recent = [a for a in snap.get("announcements") or [] if a.get("published") and now - a["published"] < 7 * 86_400_000]

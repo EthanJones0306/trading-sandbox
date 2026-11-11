@@ -11,3 +11,4 @@ data/llm_cache/
 .env.*
 data/live/
 data/research/
+data/polymarket/

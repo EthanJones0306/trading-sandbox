@@ -65,3 +65,16 @@ services:
       - ./data:/app/data
       - ./results:/app/results
     stop_grace_period: 30s
+
+  polymarket:
+    <<: *sandbox
+    # Polymarket paper betting: every hour it compares the volatility model with open daily
+    # Bitcoin/Ethereum "hit" markets, places paper bets at the real asks (fees included) and
+    # settles them on Polymarket's outcomes. No account, no real money.
+    command: ["python", "-m", "sandbox", "polymarket", "run", "--ledger", "/app/data/polymarket/bets.jsonl",
+              "--scorecard", "/app/results/polymarket-scorecard.json", "--backtest",
+              "/app/results/polymarket-backtest.json", "--cache", "/app/data/polymarket/cache"]
+    volumes:
+      - ./data:/app/data
+      - ./results:/app/results
+    stop_grace_period: 30s

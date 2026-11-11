@@ -8,6 +8,7 @@ results files in `results/`:
   GET /api/runs/<id>/agents/<n>         one agent in detail: fills (paged), rejections, errors
   GET /api/explain?spec=<agent spec>    a plain-English overview of a strategy spec
   GET /api/research                     the research analyst's scorecard (research-scorecard.json)
+  GET /api/polymarket                   Polymarket paper bets and backtest (polymarket-scorecard.json)
                                         query: offset (default 0), limit (default 200, max 1000)
 
 Results files hold every hourly equity point and every fill (often 10-20 MB), so the
@@ -91,18 +92,25 @@ class ResultsStore:
             raise NotFound(f"no run {run_id!r}")
         return path
 
-    def research(self) -> dict:
-        """The research scorecard written by `python -m sandbox research`, or NotFound if there is none."""
-        path = self.directory / "research-scorecard.json"
+    def _scorecard(self, name: str, key: str, hint: str) -> dict:
+        path = self.directory / name
         try:
             data = json.loads(path.read_text())
         except FileNotFoundError:
-            raise NotFound("no research scorecard yet: run `python -m sandbox research once`") from None
+            raise NotFound(f"no {name} yet: run `{hint}`") from None
         except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
-            raise BadRequest(f"research scorecard is not readable: {e}") from None
-        if not isinstance(data, dict) or not isinstance(data.get("rows"), list):
-            raise BadRequest("research scorecard is not in the expected format")
+            raise BadRequest(f"{name} is not readable: {e}") from None
+        if not isinstance(data, dict) or not isinstance(data.get(key), list):
+            raise BadRequest(f"{name} is not in the expected format")
         return data
+
+    def research(self) -> dict:
+        """The research scorecard written by `python -m sandbox research`, or NotFound if there is none."""
+        return self._scorecard("research-scorecard.json", "rows", "python -m sandbox research once")
+
+    def polymarket(self) -> dict:
+        """The Polymarket scorecard written by `python -m sandbox polymarket`, or NotFound."""
+        return self._scorecard("polymarket-scorecard.json", "bets", "python -m sandbox polymarket paper")
 
     def load(self, run_id: str) -> dict:
         path = self._path(run_id)
@@ -224,6 +232,8 @@ def make_handler(store: ResultsStore, dist_dir: Path = DIST_DIR):
                     return self._json(store.list_runs())
                 if path == "/api/research":
                     return self._json(store.research())
+                if path == "/api/polymarket":
+                    return self._json(store.polymarket())
                 if path == "/api/explain":
                     from sandbox.agents.catalog import explain
 

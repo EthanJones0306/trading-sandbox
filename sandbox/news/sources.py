@@ -8,6 +8,7 @@ as quoted material, never as instructions.
 from __future__ import annotations
 
 import html
+import json
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -36,6 +37,9 @@ FEAR_GREED = "https://api.alternative.me/fng/"
 COINGECKO_TRENDING = "https://api.coingecko.com/api/v3/search/trending"
 STABLECOINS = "https://stablecoins.llama.fi/stablecoins"
 HYPERLIQUID = "https://api.hyperliquid.xyz/info"
+POLYMARKET = "https://gamma-api.polymarket.com/markets"
+_CRYPTO_WORDS = re.compile(r"\b(bitcoin|btc|ethereum|eth|solana|xrp|crypto|stablecoin|hyperliquid|hype|etf|"
+                           r"coinbase|binance|microstrategy|saylor|fed|interest rate|tariff|recession)\b", re.I)
 
 _TAG = re.compile(r"<[^>]+>")
 _SPACE = re.compile(r"\s+")
@@ -183,6 +187,30 @@ def fetch_hyperliquid(session, coins: Sequence[str] = ("HYPE",), top: int = 8) -
     return {"named": named, "most_traded": busiest}
 
 
+def fetch_polymarket(session, limit: int = 12) -> list[dict]:
+    """The most traded open Polymarket markets about crypto (or the macro news that moves it),
+    as the crowd's probabilities: {question, yes_pct, volume_24h_usd_k, ends}. Skips the
+    5/15-minute "Up or Down" games, which carry no information."""
+    r = _get(session, POLYMARKET, params={"active": "true", "closed": "false", "limit": 100,
+                                          "order": "volume24hr", "ascending": "false"})
+    out = []
+    for m in r.json():
+        q = clean(m.get("question"), 160)
+        if not q or "Up or Down" in q or not _CRYPTO_WORDS.search(q):
+            continue
+        try:
+            yes = float(json.loads(m.get("outcomePrices") or "[]")[0])
+        except (ValueError, IndexError, TypeError):
+            continue
+        if not 0.02 <= yes <= 0.98:
+            continue  # already decided: no information
+        out.append({"question": q, "yes_pct": round(yes * 100, 1),
+                    "volume_24h_usd_k": round(float(m.get("volume24hr") or 0) / 1000), "ends": (m.get("endDate") or "")[:10]})
+        if len(out) >= limit:
+            break
+    return out
+
+
 def collect(
     session=None,
     *,
@@ -231,6 +259,7 @@ def collect(
     snap["stablecoins"] = attempt("Stablecoins", lambda: fetch_stablecoins(session))
     snap["market"] = attempt("Binance market", lambda: fetch_market(session, symbols)) or {}
     snap["hyperliquid"] = attempt("Hyperliquid", lambda: fetch_hyperliquid(session))
+    snap["polymarket"] = attempt("Polymarket", lambda: fetch_polymarket(session)) or []
     return snap
 
 

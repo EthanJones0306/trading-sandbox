@@ -170,6 +170,63 @@ export interface ResearchScorecard {
   recent_runs: ResearchRun[];
 }
 
+/** Polymarket paper bets and backtest (GET /api/polymarket). */
+export interface PmBlock {
+  markets: number;
+  contested: number;
+  brier_model: number | null;
+  brier_market: number | null;
+  bets: number;
+  wins: number;
+  staked: number;
+  pnl: number;
+  roi: number | null;
+}
+
+export interface PmBet {
+  id: string;
+  time: number;
+  question: string;
+  kind: string;
+  resolves: number;
+  side: "yes" | "no";
+  price: number;
+  stake: number;
+  fee: number;
+  expected_return: number;
+  p_model: number;
+  p_market: number;
+  settled?: { won: boolean; pnl: number; outcome: number; time: number };
+}
+
+export interface PmScanRow {
+  question: string;
+  kind: string;
+  resolves: number;
+  p_model: number;
+  p_market: number;
+  best_bid: number | null;
+  best_ask: number | null;
+  bet: { side: "yes" | "no"; price: number; expected_return: number } | null;
+}
+
+export interface PolymarketScorecard {
+  updated: number;
+  paper: {
+    bets: number; open: number; settled: number; wins: number; staked: number; pnl: number; roi: number | null;
+    brier_model: number | null; brier_market: number | null;
+  };
+  bets: PmBet[];
+  scan: PmScanRow[];
+  backtest?: {
+    start: string;
+    end: string;
+    markets: number;
+    params: Record<string, number>;
+    by_vol_mult: Record<string, { overall: PmBlock; by_kind: Record<string, PmBlock>; by_month: Record<string, PmBlock> }>;
+  };
+}
+
 /** A plain-English overview of one agent spec (GET /api/explain). */
 export interface StrategyOverview {
   spec: string;
@@ -380,6 +437,7 @@ export const api = {
   },
 
   research: (signal?: AbortSignal) => getJson<ResearchScorecard>("/api/research", signal),
+  polymarket: (signal?: AbortSignal) => getJson<PolymarketScorecard>("/api/polymarket", signal),
 
   explain(spec: string): Promise<StrategyOverview> {
     let pending = overviews.get(spec);
