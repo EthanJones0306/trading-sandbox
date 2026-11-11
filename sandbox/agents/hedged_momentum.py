@@ -73,6 +73,12 @@ class HedgedMomentum(LeveragedStrategy):
         ranked = sorted(scores, key=lambda s: (-scores[s], market.symbols.index(s)))
         out: dict[str, float] = {}
         each = self.long_exposure / self.top_k
+        top = [s for s in ranked if scores[s] > 0][:self.top_k]
+        self.why = (f"Weekly ranking by {self.momentum_days}-day return: "
+                    + ", ".join(f"{s.removesuffix('USDT')} {scores[s]:+.1%} (beta {betas[s]:.2f})" for s in top)
+                    + f". Long them; short {anchor.removesuffix('USDT')} by their combined beta "
+                    f"({sum(each * betas[s] for s in top):.2f}x) so a market-wide move cancels out"
+                    + (", and short the weakest" if self.short_losers else "") + ".")
         for coin in [s for s in ranked if scores[s] > 0][:self.top_k]:
             out[coin] = each
             out[anchor] = out.get(anchor, 0.0) - each * betas[coin]

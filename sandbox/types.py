@@ -178,6 +178,9 @@ class Agent(ABC):
 
     def __init__(self, name: str | None = None):
         self.name = name or type(self).__name__
+        # Why the latest decision traded, in plain words (optional). The runner logs it with
+        # the orders it placed; agents set it while deciding.
+        self.reason = ""
 
     def on_start(self, symbols: Sequence[str]) -> None:
         pass

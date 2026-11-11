@@ -89,7 +89,8 @@ def test_llm_agent_summary_is_unchanged(tmp_path):
     for _ in range(2):  # the second run is served partly from the first run's cache
         agent = LLMAgent(client=FakeClient(answer), warmup_days=1, max_calls=6, cache_dir=tmp_path)
         result = run_backtest(data, [agent], bars_per_year=BPY).agents[0]
-        extras.append(hashlib.sha256(json.dumps(result.extra).encode()).hexdigest())
+        own = {k: v for k, v in result.extra.items() if k != "decision_log"}  # the engine adds the log
+        extras.append(hashlib.sha256(json.dumps(own).encode()).hexdigest())
         errors.append([e.splitlines()[-1] for e in result.errors])
     assert extras == ["70d49118d9226d03ffccdab22f3c0dceafda369e7a24c00e255de513920ce835",
                       "407e98b1b04bae648ced91156194ed7e896486eb1534fbdab72cb3b006539062"]

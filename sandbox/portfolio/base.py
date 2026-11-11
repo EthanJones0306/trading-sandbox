@@ -41,6 +41,19 @@ class Context:
         return weights
 
 
+def name(symbol: str) -> str:
+    """A symbol as people say it: BTC for BTCUSDT."""
+    return symbol[:-4] if symbol.endswith("USDT") else symbol
+
+
+def fmt_weights(weights: Mapping[str, float]) -> str:
+    """Targets in words, e.g. "BTC 33%, ETH 33%, cash 34%" (or "all cash")."""
+    held = [(s, w) for s, w in sorted(weights.items(), key=lambda kv: -kv[1]) if w > 0.0005]
+    cash = 1 - sum(w for _, w in held)
+    parts = [f"{name(s)} {w:.0%}" for s, w in held] + ([f"cash {cash:.0%}"] if cash > 0.005 else [])
+    return ", ".join(parts) if held else "all cash"
+
+
 class RiskOverlay(ABC):
     """Reshapes or overrides target weights. Overlays run in order after the strategy.
 
@@ -48,6 +61,9 @@ class RiskOverlay(ABC):
     * `force` runs on EVERY bar before anything else; returning weights makes the
       agent trade to them immediately (e.g. a drawdown breaker going to cash).
     """
+
+    # A sentence on what the overlay just did to the weights (set by apply/force), or None.
+    note: str | None = None
 
     def reset(self) -> None:
         pass
@@ -145,6 +161,8 @@ class WeightStrategy(Agent):
         self._was_forced = False
         self.resuming = False
         self.last_targets: dict[str, float] | None = None
+        self.why = ""  # set by target_weights: the strategy's reasoning, with its numbers
+        self.reason = ""  # the full reason for the latest decision (logged with its trades)
 
     @abstractmethod
     def target_weights(self, ctx: Context) -> Mapping[str, float] | None:
@@ -172,6 +190,8 @@ class WeightStrategy(Agent):
         self._was_forced = False
         self.resuming = False
         self.last_targets = None
+        self.why = ""
+        self.reason = ""
         self.policy.reset()
         for overlay in self.overlays:
             overlay.reset()
@@ -192,11 +212,15 @@ class WeightStrategy(Agent):
         prices = {s: market.price(s) for s in market.symbols}
 
         for overlay in self.overlays:
+            overlay.note = None
+        self.why = ""
+        for overlay in self.overlays:
             forced = overlay.force(ctx)
             if forced is not None:
                 self._was_forced = True
                 self.on_forced_bar(ctx, scheduled=first_bar or self.policy.due(ctx))
                 weights = clean_weights(forced, market.symbols)
+                self.reason = f"{overlay.note or type(overlay).__name__ + ' forced the portfolio'}. Targets: {fmt_weights(weights)}."
                 orders = rebalance_orders(portfolio, prices, weights, threshold=0.0, cost_rate=self.cost_rate)
                 self.policy.record(orders, prices, ctx)  # never blocked; buys still count
                 return orders
@@ -213,6 +237,8 @@ class WeightStrategy(Agent):
         for overlay in self.overlays:
             weights = clean_weights(overlay.apply(dict(weights), ctx), market.symbols)
         self.last_targets = weights
+        notes = [o.note for o in self.overlays if o.note]
+        self.reason = " ".join(filter(None, [self.why.strip(), *notes, f"Targets: {fmt_weights(weights)}."]))
 
         orders = rebalance_orders(portfolio, prices, weights, threshold=self.min_trade, cost_rate=self.cost_rate)
         return self.policy.approve(orders, prices, ctx) if orders else []

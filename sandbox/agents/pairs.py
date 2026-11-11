@@ -76,6 +76,7 @@ class PairsTrading(LeveragedStrategy):
         self._side = {s: v for s, v in self._side.items() if s in pairs}
         share = self.max_leverage / self.n_pairs
         out: dict[str, float] = {}
+        notes: list[str] = []
         for coin in pairs:
             c = recent_daily_closes(market, coin, per_day, self.lookback_days + 1)
             if len(c) <= self.lookback_days:
@@ -86,12 +87,17 @@ class PairsTrading(LeveragedStrategy):
                 self._side.pop(coin, None)
                 continue
             side = self._side.get(coin, 0)
+            label = f"{coin.removesuffix('USDT')}/{anchor.removesuffix('USDT')} gap z={z:+.2f} (beta {beta:.2f})"
             if side and (abs(z) < self.exit_z or abs(z) > self.stop_z):
                 self.stops += abs(z) > self.stop_z
+                notes.append(f"{label}: {'stopped out, the relationship may have broken' if abs(z) > self.stop_z else 'gap closed, exiting'}")
                 side = 0
             elif not side and self.entry_z < abs(z) < self.stop_z:
                 side = -1 if z > 0 else 1
                 self.trades += 1
+                notes.append(f"{label}: stretched, {'short the coin / long the anchor' if side < 0 else 'long the coin / short the anchor'}")
+            elif side:
+                notes.append(f"{label}: holding")
             if side:
                 self._side[coin] = side
                 coin_x = side * share / (1 + beta)
@@ -99,6 +105,8 @@ class PairsTrading(LeveragedStrategy):
                 out[anchor] = out.get(anchor, 0.0) - coin_x * beta
             else:
                 self._side.pop(coin, None)
+        self.why = (f"Pairs against {anchor.removesuffix('USDT')} (enter beyond {self.entry_z:g} standard deviations, "
+                    f"exit within {self.exit_z:g}): " + ("; ".join(notes) if notes else "no gap stretched enough") + ".")
         return out
 
     def summary(self) -> dict:

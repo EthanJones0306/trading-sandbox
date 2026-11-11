@@ -128,6 +128,7 @@ class ClaudeAllocator(Allocator):
             "served_by": reply.get("model"),
             "reports": [r.to_dict() for r in reports],
         })
+        self.why = f"AI allocator ({reply.get('model') or self.provider}): {rationale}"
         return shares
 
     def applied(self, allocation: Mapping[str, float]) -> None:

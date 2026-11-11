@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 
 from sandbox.agents.indicators import check_window, recent_daily_closes, sma, total_return
-from sandbox.portfolio.base import Context, WeightStrategy
+from sandbox.portfolio.base import Context, WeightStrategy, name
 from sandbox.research import liquid_symbols
 
 
@@ -43,17 +43,22 @@ class BTCRegime(WeightStrategy):
         if average is None:
             return None
         weights = {s: 0.0 for s in market.symbols}
+        trend = (f"{name(anchor)} closed at {closes[-1]:,.6g} vs its {self.trend_days}-day average of {average:,.6g}")
         if closes[-1] < average:
+            self.why = f"{trend}: downtrend, so all cash."
             return weights
         scores: dict[str, float] = {}
         for symbol in liquid_symbols(market, per_day, self.universe_size)[1:]:
             c = recent_daily_closes(market, symbol, per_day, max(self.momentum_days + 1, self.alt_trend_days))
-            momentum, trend = total_return(c, self.momentum_days), sma(c, self.alt_trend_days)
-            if momentum is not None and trend is not None and momentum > 0 and c[-1] > trend:
+            momentum, own_avg = total_return(c, self.momentum_days), sma(c, self.alt_trend_days)
+            if momentum is not None and own_avg is not None and momentum > 0 and c[-1] > own_avg:
                 scores[symbol] = momentum
         picks = sorted(scores, key=lambda s: (-scores[s], market.symbols.index(s)))[:self.top_k]
         slot = (1 - self.anchor_weight) / self.top_k
         for symbol in picks:
             weights[symbol] = slot
         weights[anchor] = 1 - slot * len(picks)
+        strong = ", ".join(f"{name(s)} {scores[s]:+.1%}" for s in picks) or "none qualified"
+        self.why = (f"{trend}: uptrend. Holding {name(anchor)} plus the strongest others in their own uptrend "
+                    f"({self.momentum_days}-day returns): {strong}.")
         return weights

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from sandbox.agents.indicators import check_window, recent_daily_closes, total_return
-from sandbox.portfolio.base import Context, WeightStrategy
+from sandbox.portfolio.base import Context, WeightStrategy, name
 
 
 class DualMomentum(WeightStrategy):
@@ -31,4 +31,7 @@ class DualMomentum(WeightStrategy):
             return None
         ranked = sorted(returns, key=returns.__getitem__, reverse=True)
         winners = {s for s in ranked[:self.top_k] if returns[s] > 0}
+        board = ", ".join(f"{name(s)} {returns[s]:+.1%}" for s in ranked[:6])
+        self.why = (f"{self.lookback_days}-day returns: {board}. Holding the top {self.top_k} that rose"
+                    + ("" if winners else ": none rose, so cash") + ".")
         return {s: 1.0 / self.top_k if s in winners else 0.0 for s in ctx.market.symbols}

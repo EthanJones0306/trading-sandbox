@@ -18,4 +18,5 @@ class RiskParity(WeightStrategy):
 
     def target_weights(self, ctx: Context) -> dict[str, float]:
         share = 1.0 / len(ctx.market.symbols)
+        self.why = "Holding every asset, sized by the risk-parity overlay."
         return {s: share for s in ctx.market.symbols}

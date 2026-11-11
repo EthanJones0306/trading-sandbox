@@ -31,6 +31,15 @@ MARGIN_SHARE = 0.97  # share of portfolio value posted as margin at full exposur
 POSTING_LEVERAGE = 5.0
 
 
+def fmt_exposures(targets: Mapping[str, float]) -> str:
+    """Signed targets in words, e.g. "long BTC 150%, short ETH 50%" (or "flat")."""
+    from sandbox.portfolio.base import name
+
+    parts = [f"{'long' if x > 0 else 'short'} {name(s)} {abs(x):.0%}"
+             for s, x in sorted(targets.items(), key=lambda kv: -abs(kv[1])) if abs(x) > 0.0005]
+    return ", ".join(parts) if parts else "flat (no positions)"
+
+
 def current_exposures(portfolio: PortfolioView, prices: Mapping[str, float]) -> dict[str, float]:
     """Signed exposure per symbol held in leveraged positions, as a multiple of equity."""
     equity = portfolio.equity
@@ -145,6 +154,8 @@ class LeveragedStrategy(Agent):
         self.min_trade = min_trade
         self.cost_rate = cost_rate
         self.last_targets: dict[str, float] | None = None
+        self.why = ""  # set by target_exposures: the reasoning, with its numbers
+        self.reason = ""  # the full reason for the latest decision (logged with its trades)
         self._bar = -1
         self._decisions = 0
 
@@ -169,6 +180,7 @@ class LeveragedStrategy(Agent):
         self._bar = -1
         self._decisions = 0
         self.last_targets = None
+        self.why = self.reason = ""
         self.reset()
 
     def decide(self, market: MarketSnapshot, portfolio: PortfolioView) -> list[Order]:
@@ -178,12 +190,14 @@ class LeveragedStrategy(Agent):
         ctx = make_context(market, portfolio, self._bar)
         if ctx is None:
             return []
+        self.why = ""
         raw = self.target_exposures(ctx)
         if raw is None:
             return []
         self._decisions += 1
         targets = clean_exposures(raw, market.symbols, self.max_leverage)
         self.last_targets = targets
+        self.reason = " ".join(filter(None, [self.why.strip(), f"Targets: {fmt_exposures(targets)}."]))
         # Positions in symbols that left the market are closed by the engine (delisting).
         prices = {s: market.price(s) for s in {*market.symbols, *(p.symbol for p in portfolio.positions)}}
         return exposure_orders(portfolio, prices, targets, max_leverage=self.max_leverage,

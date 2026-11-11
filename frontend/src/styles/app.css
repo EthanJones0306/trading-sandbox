@@ -1358,3 +1358,18 @@ tr.clickable:hover {
 .pad {
   padding: 16px;
 }
+
+.why-cell {
+  max-width: 340px;
+  white-space: normal;
+}
+
+.why-btn {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.why-btn:hover {
+  color: var(--text-primary);
+}

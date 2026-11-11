@@ -27,7 +27,7 @@ from sandbox.llm import DEFAULT_MODEL, EFFORTS, make_caller, parse_allocations, 
 PROVIDER_LABELS = {"anthropic": "Claude", "gemini": "Gemini", "mistral": "Mistral", "groq": "Groq",
                    "openrouter": "OpenRouter", "ollama": "Ollama"}
 from sandbox.llm import FALLBACK_BETA, ResponseCache  # noqa: F401 (re-exported)
-from sandbox.portfolio.base import Context, build_overlays, clean_weights, make_context
+from sandbox.portfolio.base import Context, build_overlays, clean_weights, fmt_weights, make_context
 from sandbox.research import research
 from sandbox.portfolio.rebalance import CASH_RESERVE, rebalance_orders  # noqa: F401 (re-exported)
 from sandbox.types import Agent, Candle, MarketSnapshot, Order, PortfolioView
@@ -164,6 +164,8 @@ class LLMAgent(Agent):
                 self._late_listings = True
         self._bar_index += 1
         ctx = self._context(market, portfolio)
+        for overlay in self.overlays:
+            overlay.note = None
         if ctx is not None:
             # Checked every bar, even if the agent has been disabled by an API error,
             # so a drawdown breaker keeps protecting the positions it holds.
@@ -173,6 +175,7 @@ class LLMAgent(Agent):
                     self._was_forced = True
                     prices = {s: market.price(s) for s in market.symbols}
                     weights = clean_weights(forced, market.symbols)
+                    self.reason = f"{overlay.note or 'A risk limit forced the portfolio'}. Targets: {fmt_weights(weights)}."
                     return rebalance_orders(portfolio, prices, weights, threshold=0.0, cost_rate=self.cost_rate)
         if self.llm.disabled:
             return []
@@ -223,6 +226,9 @@ class LLMAgent(Agent):
             targets = clean_weights(overlay.apply(dict(targets), ctx), market.symbols)
         if self.overlays:
             self._decisions[-1]["after_risk_limits"] = targets
+        self.reason = " ".join(filter(None, [
+            f"AI decision ({reply.get('model') or self.provider}, from {reply['source']}): {rationale}",
+            *[o.note for o in self.overlays if o.note], f"Targets: {fmt_weights(targets)}."]))
         prices = {s: market.price(s) for s in market.symbols}
         return rebalance_orders(
             portfolio, prices, targets,
@@ -247,6 +253,7 @@ class LLMAgent(Agent):
     # --- internals ----------------------------------------------------------
 
     def _reset(self) -> None:
+        self.reason = ""
         # The caller's issue list is this agent's too, so the summary keeps one ordered log.
         self.llm.reset()
         for overlay in self.overlays:

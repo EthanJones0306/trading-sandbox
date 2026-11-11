@@ -62,6 +62,7 @@ class BasisTrade(Agent):
         self._bar = -1
         self._decided = False
         self.entries = 0
+        self.reason = ""
         self.carrying: dict[str, float] = {}  # coin -> funding APR when last checked
 
     def decide(self, market: MarketSnapshot, portfolio: PortfolioView) -> list[Order]:
@@ -79,6 +80,17 @@ class BasisTrade(Agent):
         keep = [s for s in self.carrying if aprs.get(s, -math.inf) >= self.exit_apr]
         new = [s for s in sorted(aprs, key=lambda s: -aprs[s]) if s not in keep and aprs[s] >= self.min_apr]
         chosen = (keep + new)[:self.n_assets]
+        left = [s for s in self.carrying if s not in chosen]
+        notes = [f"carrying {s.removesuffix('USDT')}: funding over the last {self.lookback_days} days is worth "
+                 f"{aprs[s]:.1%} a year to the short" for s in chosen]
+        notes += [f"leaving {s.removesuffix('USDT')}: funding fell to "
+                  + (f"{aprs[s]:.1%}" if s in aprs else "unknown") + f" a year (leave below {self.exit_apr:.0%})" for s in left]
+        if not chosen and not left:
+            best = max(aprs, key=aprs.get, default=None)
+            notes.append(f"nothing worth carrying (enter at {self.min_apr:.0%} a year"
+                         + (f"; best is {best.removesuffix('USDT')} at {aprs[best]:.1%}" if best else "") + ")")
+        self.reason = ("Basis trade: long spot, short the perpetual, collecting funding. "
+                       + "; ".join(notes) + ".")
         self.entries += sum(1 for s in chosen if s not in self.carrying)
         self.carrying = {s: aprs[s] for s in chosen}
         return self._orders(market, portfolio, chosen)

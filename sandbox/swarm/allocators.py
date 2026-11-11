@@ -29,6 +29,9 @@ class Allocator(ABC):
         (closed bars) and `reports`.
         """
 
+    # A sentence on why the latest allocation is what it is (set by allocate).
+    why: str = ""
+
     def applied(self, allocation: Mapping[str, float]) -> None:
         """Told the shares the swarm actually used, after its caps and scaling. Optional."""
 
@@ -43,6 +46,7 @@ class EqualAllocator(Allocator):
     label = "equal"
 
     def allocate(self, ctx: Context, reports: Sequence[SpecialistReport]) -> dict[str, float]:
+        self.why = f"Equal shares: each of the {len(reports)} specialists manages 1/{len(reports)} of the money."
         return {r.name: 1.0 / len(reports) for r in reports}
 
 
@@ -64,10 +68,14 @@ class MomentumAllocator(Allocator):
 
     def allocate(self, ctx: Context, reports: Sequence[SpecialistReport]) -> dict[str, float]:
         if all(r.return_30d is None for r in reports):
+            self.why = "No 30-day track records yet, so equal shares for now."
             return {r.name: 1.0 / len(reports) for r in reports}
         positive = [r for r in reports if r.sharpe_30d is not None and r.sharpe_30d > 0]
         best = sorted(positive, key=lambda r: r.sharpe_30d, reverse=True)[:self.top_k]
         total = sum(r.sharpe_30d for r in best)
+        self.why = (f"Backing the top {self.top_k} by 30-day Sharpe: "
+                    + (", ".join(f"{r.name} {r.sharpe_30d:.2f}" for r in best) if best else
+                       "none had a positive record, so all cash") + ".")
         return {r.name: r.sharpe_30d / total for r in best}
 
     def summary(self) -> dict:

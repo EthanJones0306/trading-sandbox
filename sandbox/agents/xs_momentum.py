@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from sandbox.agents.indicators import check_window, daily_volatility, recent_daily_closes
-from sandbox.portfolio.base import Context, WeightStrategy
+from sandbox.portfolio.base import Context, WeightStrategy, name
 from sandbox.portfolio.policy import DAY_MS
 from sandbox.research import liquid_symbols
 
@@ -63,6 +63,10 @@ class CrossSectionalMomentum(WeightStrategy):
         self._ranked_at = now
         winners = sorted((s for s, r in returns.items() if r > 0),
                          key=lambda s: (-returns[s], market.symbols.index(s)))[:self.top_k]
+        board = sorted(returns, key=lambda s: -returns[s])[:8]
+        self.why = (f"Weekly ranking by {self.lookback_days}-day return among the {len(returns)} most traded: "
+                    + ", ".join(f"{name(s)} {returns[s]:+.1%}" for s in board)
+                    + f". Holding the top {self.top_k} that rose" + ("" if winners else ": none rose, so cash") + ".")
         weights = {s: 0.0 for s in market.symbols}
         if not winners:
             return weights

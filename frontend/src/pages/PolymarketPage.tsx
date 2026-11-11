@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { ApiError, api, type PmBet, type PmBlock, type PolymarketScorecard } from "../api";
 import { Card } from "../components/Card";
 import { EmptyState, ErrorState, Loading } from "../components/States";
@@ -106,8 +107,9 @@ function Backtest({ bt }: { bt: NonNullable<PolymarketScorecard["backtest"]> }) 
 }
 
 function Bets({ bets, now }: { bets: PmBet[]; now: number }) {
+  const [open, setOpen] = useState<string | null>(null);
   return (
-    <Card id="bets" title="Paper bets" sub="Newest first. Each is $100 of fake money at the live ask, fee included." flush>
+    <Card id="bets" title="Paper bets" sub="Newest first. Each is $100 of fake money at the live ask, fee included. Click a bet for the model's reasoning." flush>
       {bets.length === 0 ? (
         <p className="muted pad">No paper bets yet.</p>
       ) : (
@@ -125,8 +127,8 @@ function Bets({ bets, now }: { bets: PmBet[]; now: number }) {
               </tr>
             </thead>
             <tbody>
-              {bets.map((b) => (
-                <tr key={b.id}>
+              {bets.map((b) => [
+                <tr key={b.id} className={b.why ? "clickable" : undefined} onClick={() => b.why && setOpen(open === b.id ? null : b.id)}>
                   <td className="left">{fmtDateTime(b.time)}</td>
                   <th scope="row" className="left" style={{ fontWeight: "inherit", whiteSpace: "normal" }}>{b.question}</th>
                   <td className="num">{b.side.toUpperCase()} @ {fmtNum(b.price, 3)}</td>
@@ -134,8 +136,11 @@ function Bets({ bets, now }: { bets: PmBet[]; now: number }) {
                   <td className="num">{fmtPct(b.p_market, { sign: false })}</td>
                   <td className="left">{b.settled ? (b.settled.won ? "won" : "lost") : `resolves ${fmtRelative(b.resolves, now).replace(" ago", "")}`}</td>
                   <td className={`num ${b.settled ? tone(b.settled.pnl) : ""}`}>{b.settled ? fmtMoney(b.settled.pnl) : "—"}</td>
-                </tr>
-              ))}
+                </tr>,
+                open === b.id && b.why ? (
+                  <tr key={`${b.id}-why`} className="detail-row"><td colSpan={7}><p>{b.why}</p></td></tr>
+                ) : null,
+              ])}
             </tbody>
           </table>
         </div>

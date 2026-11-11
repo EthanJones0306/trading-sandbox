@@ -38,6 +38,21 @@ from .types import (
 
 
 DAY_MS = 86_400_000
+DECISION_LOG_MAX = 2000  # most recent trading decisions kept per agent in a result
+
+
+def _describe(order: Order, account: Account) -> str:
+    """An order in plain words, e.g. "buy 0.12 BTCUSDT" or "open short ETHUSDT ($500 margin at 5x)"."""
+    if isinstance(order, MarketOrder):
+        side = order.side.value if isinstance(order.side, Side) else str(order.side)
+        return f"{side} {order.quantity:.6g} {order.symbol}"
+    if isinstance(order, OpenPosition):
+        direction = order.direction.value if isinstance(order.direction, Direction) else str(order.direction)
+        size = f"{order.quantity:.6g} units" if order.quantity is not None else f"${order.margin:,.2f} margin"
+        return f"open {direction} {order.symbol} ({size} at {order.leverage:g}x)"
+    position = account.positions.get(order.position_id)
+    what = f"{position.direction.value} {position.symbol}" if position else f"position {order.position_id}"
+    return f"close {'part of ' if order.quantity is not None else ''}{what}"
 
 
 class ReplaySnapshot:
@@ -268,6 +283,8 @@ class Simulation:
         self.accounts = [Account(a.name, starting_cash, cross_margin=bool(getattr(a, "cross_margin", False)))
                          for a in self.agents]
         self.funding_paid = [0.0] * len(self.agents)  # net funding paid per agent (negative = received)
+        # Per agent: every decision that placed orders, with the agent's reason (see `step`).
+        self.decision_logs: list[list[dict]] = [[] for _ in self.agents]
         # Each agent's own record of closed bars; its snapshots read only from this.
         self._seen: list[dict[str, list[Candle]]] = [{s: [] for s in symbols} for _ in range(n_agents)]
         self.curves: list[list[tuple[int, float]]] = [[] for _ in range(n_agents)]
@@ -355,6 +372,11 @@ class Simulation:
                                           self._first if universe else None, perps, funding_view)
                 orders = _call(agent.decide, errors, f"decide@{time}", snapshot, account.view(closes))
                 self._pending[k] = _check_orders(orders, errors, time)
+                if self._pending[k]:  # a trade: record why (agents set `reason` while deciding)
+                    reason = getattr(agent, "reason", None)
+                    self.decision_logs[k].append({
+                        "time": time, "orders": [_describe(o, account) for o in self._pending[k]],
+                        "reason": reason if isinstance(reason, str) and reason else None})
         self.next_index += 1
 
     def _segments(self, results: Sequence[AgentResult], bench_curve, split_time: int) -> dict:
@@ -507,6 +529,7 @@ class Simulation:
             extra = _call(agent.summary, summary_errors, "summary") or {}
             if self._funding is not None:
                 extra = {**extra, "funding_paid": round(self.funding_paid[k], 6)}
+            extra = {**extra, "decision_log": self.decision_logs[k][-DECISION_LOG_MAX:]}
             results.append(AgentResult(
                 name=agent.name,
                 metrics=compute_metrics(self.curves[k], self.accounts[k].fills, self.bars_per_year,

@@ -46,4 +46,5 @@ class RandomAgent(Agent):
                 order = sell_all_order(portfolio, symbol)
             if order is not None:
                 orders.append(order)
+        self.reason = "Coin flips: this is the random baseline, with no reasoning on purpose."
         return orders

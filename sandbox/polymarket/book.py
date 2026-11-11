@@ -20,7 +20,7 @@ from typing import Callable, Sequence
 import requests
 
 from sandbox.polymarket.backtest import bet
-from sandbox.polymarket.markets import GAMMA, ET, Client, PriceMarket, daily_markets, parse_market
+from sandbox.polymarket.markets import GAMMA, ET, Client, PriceMarket, daily_markets, fee_per_share, parse_market
 from sandbox.polymarket.model import brier, market_probability, realized_vol
 
 BINANCE_SPOT = "https://data-api.binance.vision/api/v3"
@@ -73,9 +73,30 @@ def scan(client: Client, *, kinds: Sequence[str] = ("hit",), coins: Sequence[str
         p_market = (m.best_bid + m.best_ask) / 2
         offer = bet(p_model, p_market, half_spread=0.0, min_edge=min_edge, stake=stake,
                     yes_price=m.best_ask, no_price=1 - m.best_bid)
+        if offer is not None:
+            offer["why"] = explain_bet(m, spot, sigma * vol_mult, (m.window_end - now) / H, touched, p_model,
+                                       m.best_bid, m.best_ask, offer)
         rows.append({"market": m.to_dict(), "time": now, "spot": spot, "sigma": sigma * vol_mult,
                      "p_model": p_model, "p_market": p_market, "bet": offer})
     return sorted(rows, key=lambda r: -(r["bet"]["expected_return"] if r["bet"] else -1))
+
+
+def explain_bet(m: PriceMarket, spot: float, sigma: float, hours_left: float, touched: bool, p_model: float,
+                bid: float, ask: float, offer: dict) -> str:
+    """Why a paper bet is placed, in words with its numbers."""
+    coin = m.symbol.removesuffix("USDT")
+    if m.kind == "hit":
+        event = f"{coin} {'reaching' if m.direction == 'up' else 'dipping to'} ${m.strike:,.6g}"
+    else:
+        event = f"{coin} closing above ${m.strike:,.6g}"
+    distance = m.strike / spot - 1
+    fee = fee_per_share(offer["price"])
+    return (f"Model: {coin} is at ${spot:,.6g} ({distance:+.1%} to the strike) with {sigma:.0%} yearly volatility and "
+            f"{hours_left:.1f} hours left, so the chance of {event} is {p_model:.1%}"
+            + (" (already touched)" if touched else "") +
+            f". The market prices it at {(bid + ask) / 2:.1%} (bid {bid:.3f} / ask {ask:.3f}). Buying "
+            f"{offer['side'].upper()} at {offer['price']:.3f} plus a {fee:.4f} fee per share: expected return "
+            f"{offer['expected_return']:+.0%} if the model is right.")
 
 
 def read_ledger(path: str | os.PathLike) -> list[dict]:
@@ -122,7 +143,8 @@ def place(rows: Sequence[dict], ledger: str | os.PathLike, *, max_new: int = 10,
                   "question": m["question"], "symbol": m["symbol"], "kind": m["kind"], "direction": m["direction"],
                   "strike": m["strike"], "resolves": m["window_end"], "side": b["side"], "price": b["price"],
                   "shares": b["shares"], "fee": b["fee"], "stake": b["stake"], "expected_return": b["expected_return"],
-                  "p_model": row["p_model"], "p_market": row["p_market"], "spot": row["spot"], "sigma": row["sigma"]}
+                  "p_model": row["p_model"], "p_market": row["p_market"], "spot": row["spot"], "sigma": row["sigma"],
+                  "why": b.get("why", "")}
         _append(ledger, record)
         placed.append(record)
         log(f"polymarket: paper bet {b['side'].upper()} @ {b['price']:.3f} on {m['question']} "

@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 
 from sandbox.agents.indicators import check_window, recent_daily_closes, sma
-from sandbox.portfolio.base import Context, WeightStrategy
+from sandbox.portfolio.base import Context, WeightStrategy, name
 from sandbox.research import liquid_symbols, relative_return
 
 
@@ -43,6 +43,8 @@ class AltSeason(WeightStrategy):
             if average is None:
                 return None
             if closes[-1] < average:
+                self.why = (f"{name(anchor)} closed at {closes[-1]:,.6g}, below its {self.trend_days}-day average "
+                            f"of {average:,.6g}: all cash.")
                 return weights
         relative = {}
         for symbol in liquid_symbols(market, per_day, self.universe_size)[1:]:
@@ -55,11 +57,15 @@ class AltSeason(WeightStrategy):
             weights[anchor] = 1.0
             return weights
         beating = sum(1 for r in relative.values() if r > 0) / len(relative)
+        season = f"{beating:.0%} of the other {len(relative)} coins beat {name(anchor)} over {self.season_days} days"
         if beating < self.threshold:
+            self.why = f"{season} (below {self.threshold:.0%}): not an altcoin season, holding {name(anchor)}."
             weights[anchor] = 1.0
             return weights
         winners = sorted((s for s, r in relative.items() if r > 0),
                          key=lambda s: (-relative[s], market.symbols.index(s)))[:self.top_k]
+        self.why = (f"{season}: altcoin season. Holding the strongest against {name(anchor)}: "
+                    + ", ".join(f"{name(s)} {relative[s]:+.1%}" for s in winners) + ".")
         for symbol in winners:
             weights[symbol] = 1.0 / self.top_k
         weights[anchor] = 1.0 - len(winners) / self.top_k

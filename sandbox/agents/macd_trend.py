@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from sandbox.agents.indicators import check_window, macd, recent_daily_closes
-from sandbox.portfolio.base import Context, WeightStrategy
+from sandbox.portfolio.base import Context, WeightStrategy, name
 
 
 class MACDTrend(WeightStrategy):
@@ -25,6 +25,7 @@ class MACDTrend(WeightStrategy):
     def target_weights(self, ctx: Context) -> dict[str, float] | None:
         share = 1.0 / len(ctx.market.symbols)
         weights: dict[str, float] = {}
+        states: list[str] = []
         for symbol in ctx.market.symbols:
             closes = recent_daily_closes(ctx.market, symbol, ctx.bars_per_day, self.slow_days + self.signal_days)
             lines = macd(closes, self.fast_days, self.slow_days, self.signal_days)
@@ -32,4 +33,6 @@ class MACDTrend(WeightStrategy):
                 continue  # not enough history yet (e.g. listed recently): skip it
             line, signal = lines
             weights[symbol] = share if line > signal else 0.0
+            states.append(f"{name(symbol)} {'rising' if line > signal else 'falling'} (MACD {line:,.4g} vs signal {signal:,.4g})")
+        self.why = f"MACD momentum: {'; '.join(states)}." if states else ""
         return weights or None

@@ -66,6 +66,8 @@ class NewsTrader(LeveragedStrategy):
         trading = set(market.symbols)
         tradable = self.tradable(market)
         out: dict[str, float] = {}
+        used: list[str] = []
+        stopped: list[str] = []
         for p in self._predictions():
             if p["made"] > now or now >= p["expires"] or p["id"] in self.stopped:
                 continue
@@ -79,10 +81,21 @@ class NewsTrader(LeveragedStrategy):
                 move = price / made_at - 1
                 if (move >= self.stop_loss) if short else (move <= -self.stop_loss):
                     self.stopped.add(p["id"])
+                    stopped.append(f"{p['direction']} {p['asset'].removesuffix('USDT')}: the price moved {move:+.1%} "
+                                   f"since the call, past the {self.stop_loss:.0%} stop")
                     continue
             size = self.max_per_idea * min(1.0, p["conviction"] / 10)
             out[p["asset"]] = out.get(p["asset"], 0.0) + (-size if short else size)
             self.traded.add(p["id"])
+            days_left = (p["expires"] - now) / DAY_MS
+            used.append(f"{p['direction']} {p['asset'].removesuffix('USDT')} {p['conviction']}/10 "
+                        f"({days_left:.1f} of {p['horizon_days']} days left): {p['catalyst'][:160]}")
+        parts = []
+        if used:
+            parts.append("Analyst calls in force: " + "; ".join(used))
+        if stopped:
+            parts.append("Dropped: " + "; ".join(stopped))
+        self.why = (". ".join(parts) + ".") if parts else "No analyst calls in force: flat."
         return out
 
     def summary(self) -> dict:

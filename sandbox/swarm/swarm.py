@@ -112,6 +112,7 @@ class Swarm(WeightStrategy):
         for specialist in self.specialists:
             specialist.on_start(symbols)
         self.allocator.reset()
+        self.allocator.why = ""
         self._start_run()  # after the specialists, so books use the run's cost_rate
 
     def target_weights(self, ctx: Context) -> dict[str, float]:
@@ -134,6 +135,16 @@ class Swarm(WeightStrategy):
                 self.allocation = self._check_allocation(shares)
                 self.allocator.applied(dict(self.allocation))
                 self.history.append({"time": now, "allocation": dict(self.allocation)})
+                allocated = f"New allocation. {self.allocator.why}".strip()
+            else:
+                allocated = "The allocator kept the previous allocation."
+        else:
+            allocated = "Allocation unchanged since the last allocator decision."
+        shares_text = ", ".join(f"{n} {w:.0%}" for n, w in sorted(self.allocation.items(), key=lambda kv: -kv[1])
+                                if w > 0) or "all cash"
+        working = [f"{s.name}: {s.why if len(s.why) <= 220 else s.why[:219].rstrip() + '…'}"
+                   for s in self.specialists if self.allocation.get(s.name, 0) > 0 and s.why]
+        self.why = " ".join([allocated, f"Shares: {shares_text}.", *working])
 
         combined = {s: 0.0 for s in symbols}
         for specialist, weights in zip(self.specialists, self._targets):
@@ -180,6 +191,7 @@ class Swarm(WeightStrategy):
     @staticmethod
     def _specialist_targets(specialist: WeightStrategy, ctx: Context) -> dict[str, float] | None:
         """The specialist's targets after its own overlays' `apply`, or None to keep its previous ones."""
+        specialist.why = ""  # specialists aren't run through decide, which clears it
         raw = specialist.target_weights(ctx)
         if raw is None:
             return None

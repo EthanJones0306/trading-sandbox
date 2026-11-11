@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from sandbox.agents.indicators import check_window, recent_daily_closes, sma
-from sandbox.portfolio.base import Context, WeightStrategy
+from sandbox.portfolio.base import Context, WeightStrategy, name
 
 
 class SMATrend(WeightStrategy):
@@ -22,10 +22,13 @@ class SMATrend(WeightStrategy):
     def target_weights(self, ctx: Context) -> dict[str, float] | None:
         share = 1.0 / len(ctx.market.symbols)
         weights: dict[str, float] = {}
+        states: list[str] = []
         for symbol in ctx.market.symbols:
             closes = recent_daily_closes(ctx.market, symbol, ctx.bars_per_day, self.slow_days)
             fast, slow = sma(closes, self.fast_days), sma(closes, self.slow_days)
             if slow is None:
                 continue  # not enough history yet (e.g. listed recently): skip it
             weights[symbol] = share if fast > slow else 0.0
+            states.append(f"{name(symbol)} {'up' if fast > slow else 'down'} ({fast:,.6g} vs {slow:,.6g})")
+        self.why = f"{self.fast_days}-day vs {self.slow_days}-day average: {'; '.join(states)}." if states else ""
         return weights or None

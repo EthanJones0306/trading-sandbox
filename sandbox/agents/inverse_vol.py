@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from sandbox.agents.indicators import check_window, daily_volatility, recent_daily_closes
-from sandbox.portfolio.base import Context, WeightStrategy
+from sandbox.portfolio.base import Context, WeightStrategy, name
 
 
 class InverseVol(WeightStrategy):
@@ -28,4 +28,6 @@ class InverseVol(WeightStrategy):
             return None
         inverse = {s: 1.0 / vol for s, vol in vols.items() if vol > 0}
         total = sum(inverse.values())
+        self.why = (f"Daily volatility over {self.lookback_days} days: "
+                    + ", ".join(f"{name(s)} {v:.2%}" for s, v in vols.items()) + "; calmer assets get more.")
         return {s: inverse[s] / total if s in inverse else 0.0 for s in ctx.market.symbols}

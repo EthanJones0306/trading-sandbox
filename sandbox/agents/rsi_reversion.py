@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 
 from sandbox.agents.indicators import check_window, recent_daily_closes, rsi
-from sandbox.portfolio.base import Context, WeightStrategy
+from sandbox.portfolio.base import Context, WeightStrategy, name
 
 
 class RSIReversion(WeightStrategy):
@@ -46,4 +46,6 @@ class RSIReversion(WeightStrategy):
             elif value > self.exit:
                 self._entered.discard(symbol)
         share = 1.0 / len(ctx.market.symbols)
+        self.why = (f"{self.period_days}-day RSI (buy below {self.entry:g}, sell above {self.exit:g}): "
+                    + ", ".join(f"{name(s)} {v:.0f}" for s, v in values.items()) + ".")
         return {s: share if s in self._entered else 0.0 for s in ctx.market.symbols}

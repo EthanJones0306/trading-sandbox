@@ -41,7 +41,14 @@ class LeveredTrend(LeveragedStrategy):
         if average is None or not vol:
             return None
         days_per_year = ctx.annualization / per_day
-        size = min(self.max_leverage, self.target_vol / (vol * math.sqrt(days_per_year)))
-        if closes[-1] >= average:
+        yearly = vol * math.sqrt(days_per_year)
+        size = min(self.max_leverage, self.target_vol / yearly)
+        up = closes[-1] >= average
+        self.why = (f"{anchor.removesuffix('USDT')} closed at {closes[-1]:,.6g} vs its {self.trend_days}-day average "
+                    f"of {average:,.6g}: {'uptrend, long' if up else 'downtrend, ' + ('short' if self.allow_short else 'flat')}. "
+                    f"Its {self.vol_days}-day volatility is {yearly:.0%} a year, so size = {self.target_vol:.0%} target / "
+                    f"{yearly:.0%} = {self.target_vol / yearly:.2f}x" + (f", capped at {self.max_leverage:g}x" if
+                                                                          size < self.target_vol / yearly else "") + ".")
+        if up:
             return {anchor: size}
         return {anchor: -size} if self.allow_short else {}

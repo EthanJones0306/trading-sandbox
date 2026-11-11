@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from sandbox.agents.indicators import check_window, recent_daily_closes
-from sandbox.portfolio.base import Context, WeightStrategy
+from sandbox.portfolio.base import Context, WeightStrategy, name
 from sandbox.research import liquid_symbols
 
 
@@ -39,6 +39,7 @@ class DonchianBreakout(WeightStrategy):
         candidates = list(dict.fromkeys([*self._held, *liquid_symbols(market, per_day, self.universe_size)]))
         need = max(self.entry_days, self.exit_days) + 1
         entries: dict[str, float] = {}
+        exits: list[str] = []
         seen = False
         for symbol in candidates:
             closes = recent_daily_closes(market, symbol, per_day, need)
@@ -49,6 +50,7 @@ class DonchianBreakout(WeightStrategy):
             if symbol in self._held:
                 if close < min(previous[-self.exit_days:]):
                     self._held.remove(symbol)
+                    exits.append(f"{name(symbol)} closed at {close:,.6g}, a new {self.exit_days}-day low: selling")
             else:
                 high = max(previous[-self.entry_days:])
                 if close > high:
@@ -56,7 +58,13 @@ class DonchianBreakout(WeightStrategy):
         if not seen:
             return None
         room = self.max_positions - len(self._held)
-        for symbol in sorted(entries, key=lambda s: (-entries[s], market.symbols.index(s)))[:max(0, room)]:
+        joined = sorted(entries, key=lambda s: (-entries[s], market.symbols.index(s)))[:max(0, room)]
+        for symbol in joined:
             self._held.append(symbol)
+        parts = exits + [f"{name(s)} broke {entries[s]:.1%} above its {self.entry_days}-day high: buying" for s in joined]
+        skipped = len(entries) - len(joined)
+        if skipped:
+            parts.append(f"{skipped} other breakout(s) skipped: all {self.max_positions} slots taken")
+        self.why = "; ".join(parts) + "." if parts else f"Holding {', '.join(name(s) for s in self._held) or 'nothing'}."
         share = 1.0 / self.max_positions
         return {s: share if s in self._held else 0.0 for s in market.symbols}

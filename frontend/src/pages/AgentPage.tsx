@@ -6,6 +6,7 @@ import { MetricTiles } from "../components/agent/MetricTiles";
 import { ProblemsCard } from "../components/agent/ProblemsCard";
 import { SettingsCard } from "../components/agent/SettingsCard";
 import { SwarmSection } from "../components/agent/SwarmSection";
+import { DecisionLog } from "../components/agent/DecisionLog";
 import { TRADES_PAGE, TradesTable } from "../components/agent/TradesTable";
 import { IssueBadge, KindBadge } from "../components/Badges";
 import { ErrorState, Loading } from "../components/States";
@@ -53,7 +54,9 @@ function AgentView({ runId, agent, run }: { runId: string; agent: AgentDetail; r
       {agent.kind === "swarm" && <SwarmSection extra={extra} endTime={endTime} />}
       {agent.kind === "llm" && <LlmSection extra={extra} symbols={run?.symbols ?? []} endTime={endTime} />}
       <SettingsCard extra={extra} />
-      <TradesTable runId={runId} index={agent.index} first={agent.fills} total={agent.fills_total} />
+      {extra.decision_log && <DecisionLog log={extra.decision_log} />}
+      <TradesTable runId={runId} index={agent.index} first={agent.fills} total={agent.fills_total}
+        decisions={extra.decision_log} />
     </>
   );
 }

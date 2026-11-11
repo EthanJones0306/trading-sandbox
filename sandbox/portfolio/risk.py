@@ -121,6 +121,12 @@ class PositionCap(RiskOverlay):
         self.max_weight = max_weight
 
     def apply(self, weights: dict[str, float], ctx: Context) -> dict[str, float]:
+        capped = [s for s, w in weights.items() if w > self.max_weight]
+        if capped:
+            from sandbox.portfolio.base import name
+
+            self.note = (f"Position cap: {', '.join(name(s) for s in capped)} held to {self.max_weight:.0%} "
+                         "of the portfolio.")
         return {s: min(w, self.max_weight) for s, w in weights.items()}
 
     def summary(self) -> dict:
@@ -160,6 +166,9 @@ class VolTarget(RiskOverlay):
             return weights
         scale = min(self.target_vol / vol, 1 / sum(weights[s] for s in held))
         self.last_vol, self.last_scale = vol, scale
+        if abs(scale - 1) > 0.005:
+            self.note = (f"Volatility target: the holdings' estimated volatility was {vol:.0%} a year against a "
+                         f"{self.target_vol:.0%} target, so exposure was scaled x{scale:.2f}.")
         if scale < 1:
             self.scaled_down += 1
         elif scale > 1:
@@ -208,6 +217,7 @@ class RiskParity(RiskOverlay):
         for s, w in zip(held, solved):
             out[s] = w * total
         self.applied += 1
+        self.note = "Risk parity: weights reshaped so each holding adds an equal share of risk."
         return out
 
     def summary(self) -> dict:
@@ -242,6 +252,9 @@ class RegimeFilter(RiskOverlay):
             return weights
         if closes[-1] < average:
             self.off_decisions += 1
+            if any(weights.values()):
+                self.note = (f"Regime filter: {anchor.removesuffix('USDT')} closed at {closes[-1]:,.6g}, below its "
+                             f"{self.trend_days}-day average of {average:,.6g}, so the portfolio holds cash.")
             return {s: 0.0 for s in weights}
         self.on_decisions += 1
         return weights
@@ -287,6 +300,8 @@ class DrawdownBreaker(RiskOverlay):
         if equity <= self.peak * (1 - self.max_drawdown):
             self.tripped_at = now
             self.trip_times.append(now)
+            self.note = (f"Drawdown breaker: equity fell {1 - equity / self.peak:.0%} from its peak "
+                         f"(limit {self.max_drawdown:.0%}), so the portfolio goes to cash for {self.cooldown_days:g} days")
             return cash
         return None
 

@@ -105,3 +105,14 @@ describe("fmtSymbols", () => {
     expect(fmtSymbols(null)).toBe("—");
   });
 });
+
+describe("decisionFor", () => {
+  it("finds the latest decision before a fill", async () => {
+    const { decisionFor } = await import("../components/agent/DecisionLog");
+    const log = [{ time: 10, orders: [], reason: "a" }, { time: 20, orders: [], reason: "b" }];
+    expect(decisionFor(log, 15)?.reason).toBe("a");
+    expect(decisionFor(log, 21)?.reason).toBe("b");
+    expect(decisionFor(log, 20)?.reason).toBe("a"); // a fill comes after its decision
+    expect(decisionFor(log, 5)).toBeUndefined();
+  });
+});

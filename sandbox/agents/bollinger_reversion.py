@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 
 from sandbox.agents.indicators import bollinger, check_window, recent_daily_closes
-from sandbox.portfolio.base import Context, WeightStrategy
+from sandbox.portfolio.base import Context, WeightStrategy, name
 
 
 class BollingerReversion(WeightStrategy):
@@ -45,4 +45,7 @@ class BollingerReversion(WeightStrategy):
             elif close > mid:
                 self._entered.discard(symbol)
         share = 1.0 / len(ctx.market.symbols)
+        self.why = (f"{self.window_days}-day Bollinger bands (buy below the lower band, sell above the middle): "
+                    + "; ".join(f"{name(s)} {c:,.6g} vs lower {lo:,.6g} / middle {mid:,.6g}"
+                                for s, (c, lo, mid) in signals.items()) + ".")
         return {s: share if s in self._entered else 0.0 for s in ctx.market.symbols}

@@ -21,6 +21,8 @@ class BuyAndHold(Agent):
         if self._invested or not market.symbols:
             return []
         self._invested = True
+        self.reason = (f"First decision: splitting the cash equally across {len(market.symbols)} assets "
+                       "and holding them from now on.")
         share = portfolio.cash / len(market.symbols)
         orders = (buy_order(symbol, share, market.price(symbol)) for symbol in market.symbols)
         return [order for order in orders if order is not None]

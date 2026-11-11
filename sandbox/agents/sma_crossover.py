@@ -28,6 +28,7 @@ class SMACrossover(Agent):
 
     def decide(self, market: MarketSnapshot, portfolio: PortfolioView) -> list[Order]:
         orders: list[Order] = []
+        why: list[str] = []
         share = cash_per_unheld_symbol(portfolio, market.symbols)
         for symbol in market.symbols:
             closes = [bar.close for bar in market.history(symbol, lookback=self.slow + 1)]
@@ -39,8 +40,13 @@ class SMACrossover(Agent):
             order = None
             if not held and fast_prev <= slow_prev and fast_now > slow_now:
                 order = buy_order(symbol, share, market.price(symbol))
+                why.append(f"{symbol}: the {self.fast}-bar average crossed above the {self.slow}-bar one "
+                           f"({fast_now:,.6g} vs {slow_now:,.6g}), buying")
             elif held and fast_prev >= slow_prev and fast_now < slow_now:
                 order = sell_all_order(portfolio, symbol)
+                why.append(f"{symbol}: the {self.fast}-bar average crossed below the {self.slow}-bar one "
+                           f"({fast_now:,.6g} vs {slow_now:,.6g}), selling")
             if order is not None:
                 orders.append(order)
+        self.reason = "; ".join(why) + "." if why else ""
         return orders

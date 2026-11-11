@@ -34,6 +34,7 @@ class MeanReversion(Agent):
 
     def decide(self, market: MarketSnapshot, portfolio: PortfolioView) -> list[Order]:
         orders: list[Order] = []
+        why: list[str] = []
         share = cash_per_unheld_symbol(portfolio, market.symbols)
         for symbol in market.symbols:
             closes = [bar.close for bar in market.history(symbol, lookback=self.window)]
@@ -47,8 +48,12 @@ class MeanReversion(Agent):
             order = None
             if not held and z <= self.entry_z:
                 order = buy_order(symbol, share, market.price(symbol))
+                why.append(f"{symbol} is {z:.2f} standard deviations from its {self.window}-bar average "
+                           f"(buy at {self.entry_z:g}), buying")
             elif held and z >= self.exit_z:
                 order = sell_all_order(portfolio, symbol)
+                why.append(f"{symbol} is back to {z:.2f} standard deviations (sell at {self.exit_z:g}), selling")
             if order is not None:
                 orders.append(order)
+        self.reason = "; ".join(why) + "." if why else ""
         return orders

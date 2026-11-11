@@ -196,6 +196,7 @@ export interface PmBet {
   expected_return: number;
   p_model: number;
   p_market: number;
+  why?: string;
   settled?: { won: boolean; pnl: number; outcome: number; time: number };
 }
 
@@ -283,7 +284,15 @@ export interface Allocation {
   allocation: Weights;
 }
 
+/** One decision that placed orders, with the agent's reason (every agent; the engine logs it). */
+export interface DecisionLogEntry {
+  time: number;
+  orders: string[];
+  reason: string | null;
+}
+
 export interface AgentExtra extends Partial<LlmUsage> {
+  decision_log?: DecisionLogEntry[];
   /** Net perpetual-futures funding paid (negative = received); runs with funding data only. */
   funding_paid?: number;
   policy?: Policy;
