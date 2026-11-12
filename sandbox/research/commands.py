@@ -13,6 +13,7 @@ from sandbox.research.score import update_scorecard
 DEFAULT_COINS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT", "HYPEUSDT", "ADAUSDT",
                  "LINKUSDT", "SUIUSDT")
 DEFAULT_QUERIES = ("Hyperliquid", "bitcoin ETF", "crypto regulation", "stablecoin")
+CHECK_SECONDS = 300  # how often the schedule re-checks the clock (see run_forever)
 
 
 def _caller(args):
@@ -84,7 +85,9 @@ def run_forever(args, log: Callable[[str], None] = print) -> int:
         due = entries[-1]["time"] + every if entries else 0
         wait = (due - int(time.time() * 1000)) / 1000
         if wait > 0:
-            stop.wait(min(wait, 3600))
+            # Re-check the wall clock at least every 5 minutes: on a laptop the machine (and
+            # Docker) sleeps, and a long wait would only count awake time, running late on wake.
+            stop.wait(min(wait, CHECK_SECONDS))
             continue
         try:
             run_once(args, log)

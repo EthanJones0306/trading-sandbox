@@ -11,6 +11,7 @@ from sandbox.polymarket.book import DEFAULT_LEDGER, DEFAULT_SCORECARD, is_daily,
 from sandbox.polymarket.markets import Client
 
 DEFAULT_BACKTEST = "results/polymarket-backtest.json"
+CHECK_SECONDS = 300  # how often the schedule re-checks the clock (see run_forever)
 
 
 def _client(args) -> Client:
@@ -76,13 +77,19 @@ def run_forever(args, log=print) -> int:
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
     log(f"polymarket: paper betting every {args.every_minutes:g} minutes; ledger {args.ledger}")
+    next_round = 0.0
     while not stop.is_set():
-        started = time.time()
+        now = time.time()
+        if now < next_round:
+            # Re-check the wall clock every few minutes: a laptop (and Docker) sleeps, and one long
+            # wait would only count awake time, so rounds would run late after a wake.
+            stop.wait(min(next_round - now, CHECK_SECONDS))
+            continue
+        next_round = now + args.every_minutes * 60
         try:
             cycle(args, log)
         except Exception as e:  # network trouble: try again next round
             log(f"polymarket: round failed ({type(e).__name__}: {e})")
-        stop.wait(max(60.0, args.every_minutes * 60 - (time.time() - started)))
     log("polymarket: stopped")
     return 0
 

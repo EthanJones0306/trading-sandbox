@@ -299,3 +299,26 @@ def test_research_api(tmp_path):
         store.research()
     (tmp_path / "research-scorecard.json").write_text(json.dumps({"rows": [], "recent_runs": []}))
     assert store.research()["rows"] == [] and store.list_runs() == []
+
+
+def test_schedule_runs_promptly_after_a_long_sleep(tmp_path, monkeypatch):
+    """The wait is capped, so a machine that slept past the due time runs within minutes of waking."""
+    args = types.SimpleNamespace(every_hours=6.0, coins=["BTCUSDT"], journal=str(tmp_path / "j.jsonl"))
+    append_entry(args.journal, {"time": 0, "predictions": []})
+    clock = {"now": 1_000.0}  # seconds; the last run (time 0) was due again at 6h
+    waits, runs = [], []
+
+    class Stop:
+        def is_set(self):
+            return len(runs) >= 1
+
+        def wait(self, seconds):
+            waits.append(seconds)
+            clock["now"] += seconds if len(waits) < 2 else 6 * 3600  # the second wait sleeps for hours
+
+    monkeypatch.setattr(commands.threading, "Event", Stop)
+    monkeypatch.setattr(commands.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(commands.time, "time", lambda: clock["now"])
+    monkeypatch.setattr(commands, "run_once", lambda a, log: runs.append(clock["now"]))
+    commands.run_forever(args, log=lambda *_: None)
+    assert all(w <= commands.CHECK_SECONDS for w in waits) and runs
