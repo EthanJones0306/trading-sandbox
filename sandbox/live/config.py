@@ -17,7 +17,9 @@ from sandbox.llm import EFFORTS, PROVIDERS, parse_fallbacks
 from .files import write_json_atomic
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
-SYMBOL = re.compile(r"^[A-Z0-9]{2,30}$")
+SYMBOL = re.compile(r"^[A-Z0-9]{1,30}$")
+SOURCES = ("binance", "tiingo")
+OPTIONAL_FIELDS = ("source",)  # absent in configs saved before stock sessions existed
 DAY_MS = 86_400_000
 MAX_WARMUP_DAYS = 3650
 LLM_KEYS = ("provider", "model", "effort", "base_url", "json_mode", "cache")
@@ -64,6 +66,8 @@ class LiveConfig:
     slippage_bps: float
     warmup_days: float
     llm: dict[str, Any] = field(default_factory=default_llm)
+    # Where bars come from: "binance" (crypto, any interval) or "tiingo" (US stocks/ETFs, daily bars).
+    source: str = "binance"
 
     def __post_init__(self):
         validate_name(self.name)
@@ -72,8 +76,13 @@ class LiveConfig:
             raise ValueError("created_at must be an ISO time string")
         if not isinstance(self.started_at, int) or isinstance(self.started_at, bool) or self.started_at % step:
             raise ValueError(f"started_at must be the open time (ms) of a {self.interval} bar")
+        if self.source not in SOURCES:
+            raise ValueError(f"source must be one of {', '.join(SOURCES)}, got {self.source!r}")
+        if self.source == "tiingo" and self.interval != "1d":
+            raise ValueError("stock/ETF sessions (source tiingo) use daily bars: --interval 1d")
         if not self.symbols or any(not isinstance(s, str) or not SYMBOL.match(s) for s in self.symbols):
-            raise ValueError(f"bad symbols {list(self.symbols)}: use Binance symbols like BTCUSDT")
+            raise ValueError(f"bad symbols {list(self.symbols)}: use Binance symbols like BTCUSDT"
+                             if self.source == "binance" else f"bad tickers {list(self.symbols)}: e.g. SPY NVDA")
         if len(set(self.symbols)) != len(self.symbols):
             raise ValueError("symbols must be unique")
         _check_specs("agents", self.agents)
@@ -108,13 +117,15 @@ class LiveConfig:
             "swarm_specialists": None if self.swarm_specialists is None else list(self.swarm_specialists),
             "cash": self.cash, "fee_bps": self.fee_bps, "slippage_bps": self.slippage_bps,
             "warmup_days": self.warmup_days, "llm": dict(self.llm),
+            **({"source": self.source} if self.source != "binance" else {}),
         }
 
     @classmethod
     def from_dict(cls, d: Any) -> LiveConfig:
         if not isinstance(d, dict):
             raise ValueError("a live config must be a JSON object")
-        missing, unknown = [k for k in FIELDS if k not in d], [k for k in d if k not in FIELDS]
+        missing = [k for k in FIELDS if k not in d]
+        unknown = [k for k in d if k not in FIELDS and k not in OPTIONAL_FIELDS]
         if missing or unknown:
             raise ValueError(f"live config: missing {missing or 'nothing'}, unknown {unknown or 'nothing'}")
         specialists = d["swarm_specialists"]
@@ -123,7 +134,7 @@ class LiveConfig:
             symbols=_list(d, "symbols"), interval=d["interval"], agents=_list(d, "agents"),
             swarm_specialists=None if specialists is None else _list(d, "swarm_specialists"),
             cash=_number(d, "cash"), fee_bps=_number(d, "fee_bps"), slippage_bps=_number(d, "slippage_bps"),
-            warmup_days=_number(d, "warmup_days"), llm=d["llm"],
+            warmup_days=_number(d, "warmup_days"), llm=d["llm"], source=d.get("source", "binance"),
         )
 
 
@@ -140,6 +151,7 @@ def new_config(
     slippage_bps: float = 5.0,
     warmup_days: float = 90.0,
     llm: dict[str, Any] | None = None,
+    source: str = "binance",
 ) -> LiveConfig:
     """A session that starts trading with the bar forming at `now_ms`."""
     return LiveConfig(
@@ -153,6 +165,7 @@ def new_config(
         cash=float(cash), fee_bps=float(fee_bps), slippage_bps=float(slippage_bps),
         warmup_days=float(warmup_days),
         llm=default_llm() if llm is None else dict(llm),
+        source=source,
     )
 
 

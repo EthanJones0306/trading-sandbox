@@ -69,6 +69,50 @@ Daily, dividend- and split-adjusted prices come from Tiingo. That needs a free k
 - **Price refreshes:** a Tiingo download refreshes each symbol's whole stored history, because adjusted prices
   change after every dividend.
 
+### Leverage on stocks: margin financing
+
+Crypto leverage pays funding; stock leverage pays **margin interest**. `--margin-rate` (yearly, default 6%) is
+charged on long exposure beyond the account's equity, and `--borrow-rate` (default 0.5%) on the value of shorts.
+Both accrue over calendar time, weekends included, and each result records `financing_paid`. The
+`leveraged_hold` agent holds the first symbol at a constant leverage, the do-it-yourself version of a leveraged ETF.
+
+```bash
+.venv/bin/python -m sandbox run --symbols SPY --interval 1d --start 2010-03-01 --end 2026-11-11 --fee-bps 1 \
+    --slippage-bps 2 --margin-rate 0.06 --agents buy_and_hold "leveraged_hold:leverage=2" \
+    "leveraged_hold:leverage=3" --benchmark SPY --out results/etf-leverage-spy.json
+```
+
+$10,000 from March 2010 to November 2026 at a 3% margin rate, against holding each leveraged ETF (ending value,
+yearly growth, worst fall):
+
+| | Hold | 2× on margin | 2× ETF | 3× on margin | 3× ETF |
+|---|---|---|---|---|---|
+| SPY | $90k, 14%/yr, −34% | $320k, 23%, −57% | SSO $309k, 23%, −59% | $703k, 29%, −73% | UPRO $716k, 29%, −77% |
+| QQQ | $174k, 19%/yr, −35% | $943k, 31%, −62% | QLD $915k, 31%, −64% | $2.49m, 39%, −81% | TQQQ $2.60m, 40%, −82% |
+
+- **Same thing:** margin and the ETFs end up close. Both lose to daily rebalancing in choppy markets.
+- **Falls:** the worst falls were 57–82%, against about 35% for holding.
+- **Rate:** at 6% margin the do-it-yourself version falls well behind the ETFs. Leveraged trend strategies
+  did worse than holding.
+- **Caution:** this is one bull market. The table shows the mechanics; it is not a forecast.
+
+### Live stock sessions
+
+A live session can trade US stocks and ETFs on daily bars from Tiingo with `--source tiingo`:
+
+```bash
+docker compose exec live python -m sandbox live start stocks --source tiingo \
+    --symbols SPY QQQ NVDA AAPL MSFT TSLA COIN MSTR \
+    --agents buy_and_hold "sma_trend:fast_days=50,slow_days=200" "dual_momentum:lookback_days=252,top_k=3" news_trader \
+    --warmup-days 400 --db /app/data/market.db --live-dir /app/data/live --results /app/results
+```
+
+- **When:** a day's bar counts once that UTC day has ended. Agents decide then, and orders fill at the next
+  trading day's open. Weekends are skipped; on a holiday, the session waits.
+- **API limits:** one Tiingo request per ticker a day. If a bar isn't out yet, the session waits an hour before
+  asking again, so 8 tickers stay far inside the free 50 requests an hour.
+- **No leverage live:** live sessions don't charge margin interest, so leveraged agents belong in backtests.
+
 ## Wide crypto universe, market research and new strategies
 
 Coins list and delist at different times, so `--universe` runs them on one clock. This example uses 44 coins of
@@ -189,9 +233,11 @@ Three agents work together, live and forward-only:
    - Binance listing and delisting announcements
    - the Fear & Greed index, CoinGecko trending coins and stablecoin supply
    - Binance prices, funding and open interest, and Hyperliquid's markets (HYPE and pre-launch perpetuals)
+   - daily prices of US stocks and ETFs from Tiingo (`--stocks`, default SPY QQQ NVDA AAPL MSFT TSLA COIN MSTR):
+     8 requests a run, 32 a day
 
    An LLM (Groq, then Mistral or Gemini if it fails) turns that into a market view and up to 5 predictions:
-   coin, long or short, conviction 1–10, horizon 1–30 days, the catalyst, and what would prove it wrong. Every run
+   coin or stock, long or short, conviction 1–10, horizon 1–30 days, the catalyst, and what would prove it wrong. Every run
    is appended to `data/research/journal.jsonl` with the prices at that moment, and nothing is ever edited.
 2. **Trader** (`news_trader` agent, in a live session). It trades the open predictions:
    - **Sizing:** `max_per_idea` × conviction/10 per idea (30% at 10/10), capped at `max_leverage` gross (1×).
@@ -274,6 +320,8 @@ Log your own paper trades, on stocks and ETFs (e.g. NVDA) or crypto pairs (e.g. 
 
 **Notes:**
 - Stock prices need `TIINGO_API_KEY`. They come from IEX: live during US market hours, last trade otherwise.
+- **API limits:** the page fetches every open stock in one request and reuses quotes for 5 minutes (crypto for
+  30 seconds), at most 12 Tiingo requests an hour.
 - Short borrow fees aren't charged.
 - The dashboard's only write is this ledger, through `POST /api/mytrades`, which accepts same-origin JSON only.
 

@@ -38,6 +38,21 @@ from .types import (
 
 
 DAY_MS = 86_400_000
+YEAR_MS = 365 * DAY_MS
+
+
+@dataclass(frozen=True)
+class Financing:
+    """Margin-account costs for leveraged positions on stocks and ETFs (instead of crypto funding).
+
+    `margin_rate`: yearly interest on borrowed money, i.e. on long exposure beyond the account's
+    equity. `borrow_rate`: yearly fee on the value of short positions. Both accrue over calendar
+    time between bars (weekends included), taken from the account's cash.
+    """
+    margin_rate: float = 0.06
+    borrow_rate: float = 0.005
+
+
 DECISION_LOG_MAX = 2000  # most recent trading decisions kept per agent in a result
 
 
@@ -191,6 +206,7 @@ def run_backtest(
     min_history_bars: int = 0,
     split_time: int | None = None,
     funding: Mapping[str, Sequence[tuple[int, float]]] | None = None,
+    financing: Financing | None = None,
 ) -> BacktestResult:
     """Replay `candles` for every agent and score them.
 
@@ -209,7 +225,7 @@ def run_backtest(
         raise ValueError("Need at least 2 bars after the warmup to run a backtest")
     sim = Simulation(candles, agents, bars_per_year=bars_per_year, starting_cash=starting_cash, cost=cost,
                      benchmark=benchmark, start_index=start_index, listed=listed, min_history_bars=min_history_bars,
-                     funding=funding)
+                     funding=funding, financing=financing)
     sim.run(decide_on_last=False)  # orders after the final bar could never fill
     return sim.result(split_time=split_time)
 
@@ -252,6 +268,7 @@ class Simulation:
         listed: Mapping[str, Sequence[bool]] | None = None,
         min_history_bars: int = 0,
         funding: Mapping[str, Sequence[tuple[int, float]]] | None = None,
+        financing: Financing | None = None,
     ):
         symbols = _validate(candles, agents, min_bars=0)
         self._funding = None if funding is None else {
@@ -285,6 +302,9 @@ class Simulation:
         self.funding_paid = [0.0] * len(self.agents)  # net funding paid per agent (negative = received)
         # Per agent: every decision that placed orders, with the agent's reason (see `step`).
         self.decision_logs: list[list[dict]] = [[] for _ in self.agents]
+        self.financing = financing
+        self.financing_paid = [0.0] * len(self.agents)  # margin interest + short borrow fees paid
+        self._prev_time: int | None = None
         # Each agent's own record of closed bars; its snapshots read only from this.
         self._seen: list[dict[str, list[Candle]]] = [{s: [] for s in symbols} for _ in range(n_agents)]
         self.curves: list[list[tuple[int, float]]] = [[] for _ in range(n_agents)]
@@ -361,6 +381,8 @@ class Simulation:
             if self._funding is not None and account.positions:
                 for fill in self._charge_funding(k, account, bars, i, time):
                     _call(agent.on_fill, errors, "on_fill", fill)
+            if self.financing is not None and account.positions and self._prev_time is not None:
+                self._charge_financing(k, account, closes, time - self._prev_time)
 
             account.marks = closes
             self.curves[k].append((time, account.equity(closes)))
@@ -377,6 +399,7 @@ class Simulation:
                     self.decision_logs[k].append({
                         "time": time, "orders": [_describe(o, account) for o in self._pending[k]],
                         "reason": reason if isinstance(reason, str) and reason else None})
+        self._prev_time = time
         self.next_index += 1
 
     def _segments(self, results: Sequence[AgentResult], bench_curve, split_time: int) -> dict:
@@ -411,6 +434,16 @@ class Simulation:
             return True
         times = self._funding_times.get(symbol)
         return bool(times) and times[0] <= time
+
+    def _charge_financing(self, k: int, account: Account, closes: Mapping[str, float], elapsed_ms: int) -> None:
+        """Margin interest on borrowed money and borrow fees on shorts, for `elapsed_ms` of calendar time."""
+        years = elapsed_ms / YEAR_MS
+        longs = sum(p.quantity * closes[p.symbol] for p in account.positions.values() if p.direction == Direction.LONG)
+        shorts = sum(p.quantity * closes[p.symbol] for p in account.positions.values() if p.direction == Direction.SHORT)
+        borrowed = max(0.0, longs - account.equity(closes))
+        cost = (self.financing.margin_rate * borrowed + self.financing.borrow_rate * shorts) * years
+        account.cash -= cost
+        self.financing_paid[k] += cost
 
     def _bar_end(self, i: int, time: int) -> int:
         """When bar i ends: the next bar's open, or one bar's length after its open for the last bar."""
@@ -529,6 +562,8 @@ class Simulation:
             extra = _call(agent.summary, summary_errors, "summary") or {}
             if self._funding is not None:
                 extra = {**extra, "funding_paid": round(self.funding_paid[k], 6)}
+            if self.financing is not None:
+                extra = {**extra, "financing_paid": round(self.financing_paid[k], 6)}
             extra = {**extra, "decision_log": self.decision_logs[k][-DECISION_LOG_MAX:]}
             results.append(AgentResult(
                 name=agent.name,

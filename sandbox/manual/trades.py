@@ -67,6 +67,28 @@ def live_price(symbol: str, session=None) -> dict:
     return {"price": float(price), "time": when, "source": "Tiingo IEX"}
 
 
+def live_prices(symbols, session=None) -> dict[str, dict]:
+    """Quotes for several symbols: all the stocks in one Tiingo request, crypto one by one (Binance)."""
+    session = session or requests
+    out: dict[str, dict] = {}
+    stocks = sorted({s for s in symbols if asset_class(s) == "stock"})
+    if stocks:
+        key = os.environ.get("TIINGO_API_KEY", "").strip()
+        if not key:
+            raise TradeError("stock prices need TIINGO_API_KEY in .env")
+        r = session.get("https://api.tiingo.com/iex/", params={"tickers": ",".join(stocks), "token": key}, timeout=15)
+        r.raise_for_status()
+        now = int(time.time() * 1000)
+        for row in r.json():
+            price = row.get("last") or row.get("tngoLast") or row.get("prevClose")
+            if price:
+                out[str(row["ticker"]).upper()] = {"price": float(price), "time": now, "source": "Tiingo IEX"}
+    for s in symbols:
+        if asset_class(s) == "crypto" and s not in out:
+            out[s] = live_price(s, session)
+    return out
+
+
 def read(path: str | os.PathLike) -> list[dict]:
     path = Path(path)
     if not path.exists():
@@ -159,6 +181,13 @@ def book(path: str | os.PathLike, *, price_of: Callable[[str], dict] | None = No
     records = read(path)
     closes = {r["id"]: r for r in records if r.get("type") == "close"}
     marks: dict[str, dict | str] = {}
+    many = getattr(price_of, "many", None)
+    if many is not None:  # fetch every open symbol at once (one Tiingo request for all the stocks)
+        wanted = {r["symbol"] for r in records if r.get("type") == "open" and r["id"] not in closes}
+        try:
+            marks.update(many(sorted(wanted)))
+        except Exception:
+            pass  # fall back to one by one below
     trades = []
     for r in records:
         if r.get("type") != "open":

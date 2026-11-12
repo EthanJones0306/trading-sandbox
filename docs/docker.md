@@ -42,6 +42,15 @@ docker compose exec live python -m sandbox live start main \
     --db /app/data/market.db --live-dir /app/data/live --results /app/results
 ```
 
+For US stocks and ETFs on daily Tiingo bars, add `--source tiingo` (see the README's "Live stock sessions"):
+
+```bash
+docker compose exec live python -m sandbox live start stocks --source tiingo \
+    --symbols SPY QQQ NVDA AAPL MSFT TSLA COIN MSTR \
+    --agents buy_and_hold "sma_trend:fast_days=50,slow_days=200" news_trader --warmup-days 400 \
+    --db /app/data/market.db --live-dir /app/data/live --results /app/results
+```
+
 The runner picks up new or replaced sessions within about 5 minutes; `docker compose restart live` picks them up at
 once. If an LLM agent's calls stopped (for example, a free quota ran out), the dashboard's live card says so;
 `docker compose restart live` retries. Follow the runner with:

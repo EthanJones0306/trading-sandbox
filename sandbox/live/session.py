@@ -28,7 +28,26 @@ from .files import write_json_atomic
 # (symbol, interval, start_ms, end_ms, now_ms=...) -> closed bars, like sandbox.data.fetch_klines
 Fetch = Callable[..., list[Candle]]
 # What a market-data fetch or the store can raise; recorded in the status and retried next poll.
-FETCH_ERRORS = (data.BinanceError, requests.RequestException, OSError, sqlite3.Error, ValueError)
+FETCH_ERRORS = (data.BinanceError, data.TiingoError, requests.RequestException, OSError, sqlite3.Error, ValueError)
+# Stock sessions: when the next daily bar isn't there yet (a holiday, or Tiingo is late), poll again
+# after this long, so a session of 10 tickers stays far inside Tiingo's free 50 requests an hour.
+TIINGO_RETRY_MS = 3_600_000
+STOCK_BARS_PER_YEAR = 252.0
+
+
+def tiingo_fetch(symbol: str, interval: str, start_ms: int, end_ms: int, now_ms: int | None = None) -> list[Candle]:
+    """Completed daily bars of a US stock/ETF from Tiingo, with the same shape as fetch_klines."""
+    if interval != "1d":
+        raise ValueError("Tiingo bars are daily")
+    return data.fetch_daily(symbol, start_ms, end_ms, now_ms=now_ms)
+
+
+def next_trading_day(day_ms: int) -> int:
+    """00:00 UTC of the next weekday after the day starting at `day_ms` (holidays aren't known)."""
+    day = day_ms + 86_400_000
+    while time.gmtime(day / 1000).tm_wday >= 5:  # Saturday or Sunday
+        day += 86_400_000
+    return day
 MAX_ISSUES = 20
 # A bar counts as closed only GRACE_MS after its close by the local clock, so a clock running a
 # little fast never takes a still-forming bar (and Binance has time to publish it).
@@ -64,6 +83,8 @@ def llm_callers(agents: Sequence[Agent]) -> Iterator[tuple[Agent, object]]:
 
 def is_permanent(error: Exception | None) -> bool:
     """A Binance error that retrying won't fix (HTTP 4xx, e.g. an invalid symbol)."""
+    if isinstance(error, data.TiingoError):
+        return "HTTP 4" in str(error) or "Tiingo error" in str(error)
     return isinstance(error, data.BinanceError) and str(error).startswith("HTTP 4")
 
 
@@ -80,12 +101,16 @@ class LiveSession:
         clock: Callable[[], int] = now_ms,
         log: Callable[[str], None] = print,
         write: bool = True,
+        stock_fetch: Fetch | None = None,
     ):
         self.config = config
         self.results_path = Path(results_dir) / f"live-{config.name}.json"
         self.status, self.message, self.issues = "waiting", "ok", []
         self.error: Exception | None = None  # the last fetch/store failure, None after a success
+        if config.source == "tiingo":
+            fetch = stock_fetch or tiingo_fetch
         self._store, self._fetch, self._clock, self._log = store, fetch, clock, log
+        self._retry_at = 0  # stock sessions: no poll before this (ms), after a poll found no new bar
         self._step = data.interval_ms(config.interval)
         self._head_done = False  # has the history before the first stored bar been fetched?
         self._bad_times: set[int] = set()  # bar times skipped for invalid prices (reported once)
@@ -120,6 +145,12 @@ class LiveSession:
     def next_bar_due(self) -> int:
         """When the next bar closes (ms): the earliest time a poll can find it."""
         last = self.last_bar_time
+        if self.config.source == "tiingo":
+            # A day's bar is complete once that UTC day has ended; stocks don't trade at weekends.
+            day = self.config.started_at if last is None else next_trading_day(last)
+            while time.gmtime(day / 1000).tm_wday >= 5:
+                day += 86_400_000
+            return max(day + self._step, self._retry_at)
         return self.config.started_at + self._step if last is None else last + 2 * self._step
 
     # --- polling --------------------------------------------------------------
@@ -150,6 +181,8 @@ class LiveSession:
         self._check_llm()
         new = [i for i in range(self.sim.start_index, self.sim.next_index)
                if previous is None or self._time_at(i) > previous]
+        if self.config.source == "tiingo":
+            self._retry_at = 0 if new else self._clock() + TIINGO_RETRY_MS
         for i in new:
             self._log(f"{self.config.name}: bar {utc_text(self._time_at(i))} UTC, "
                       f"{i - self.sim.start_index + 1} bars, {self._best_text(i)}")
@@ -204,7 +237,8 @@ class LiveSession:
         times = [times[i] for i in keep]
         agents = _build_agents(c)
         sim = Simulation(
-            candles, agents, bars_per_year=data.bars_per_year(c.interval), starting_cash=c.cash,
+            candles, agents, starting_cash=c.cash,
+            bars_per_year=STOCK_BARS_PER_YEAR if c.source == "tiingo" else data.bars_per_year(c.interval),
             cost=CostModel(fee_bps=c.fee_bps, slippage_bps=c.slippage_bps),
             start_index=bisect.bisect_left(times, c.started_at),
         )

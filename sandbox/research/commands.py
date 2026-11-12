@@ -13,6 +13,7 @@ from sandbox.research.score import update_scorecard
 DEFAULT_COINS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSDT", "HYPEUSDT", "ADAUSDT",
                  "LINKUSDT", "SUIUSDT")
 DEFAULT_QUERIES = ("Hyperliquid", "bitcoin ETF", "crypto regulation", "stablecoin")
+DEFAULT_STOCKS = ("SPY", "QQQ", "NVDA", "AAPL", "MSFT", "TSLA", "COIN", "MSTR")
 CHECK_SECONDS = 300  # how often the schedule re-checks the clock (see run_forever)
 
 
@@ -30,10 +31,12 @@ def run_once(args, log: Callable[[str], None] = print, collect=None, caller=None
     from sandbox.news.sources import collect as default_collect
     from sandbox.research.analyst import analyze
 
-    coins = [c.upper() for c in args.coins]
+    stocks = [s.upper() for s in getattr(args, "stocks", None) or []]
+    coins = [c.upper() for c in args.coins] + stocks
     now = int(time.time() * 1000)
     open_preds = [p for p in predictions(read_entries(args.journal)) if p["made"] <= now < p["expires"]]
-    snap = (collect or default_collect)(symbols=coins, queries=args.queries, hours=args.hours, log=log)
+    snap = (collect or default_collect)(symbols=[c for c in coins if c not in stocks], queries=args.queries,
+                                        hours=args.hours, log=log, **({"stocks": stocks} if stocks else {}))
     entry = analyze(snap, caller or _caller(args), tradable=coins, open_predictions=open_preds)
     append_entry(args.journal, entry)
     stamp = datetime.fromtimestamp(entry["time"] / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -79,7 +82,9 @@ def run_forever(args, log: Callable[[str], None] = print) -> int:
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
     every = args.every_hours * 3_600_000
-    log(f"research: every {args.every_hours:g}h on {', '.join(args.coins)}; journal {args.journal}")
+    stocks = getattr(args, "stocks", None) or []
+    log(f"research: every {args.every_hours:g}h on {', '.join(args.coins)}"
+        + (f" and stocks {', '.join(stocks)}" if stocks else "") + f"; journal {args.journal}")
     while not stop.is_set():
         entries = read_entries(args.journal)
         due = entries[-1]["time"] + every if entries else 0
@@ -113,6 +118,8 @@ def add_parser(sub) -> None:
             continue
         p.add_argument("--coins", nargs="+", default=list(DEFAULT_COINS), help="Binance USDT symbols it may predict")
         p.add_argument("--queries", nargs="*", default=list(DEFAULT_QUERIES), help="Google News searches")
+        p.add_argument("--stocks", nargs="*", default=list(DEFAULT_STOCKS),
+                       help="US stock/ETF tickers it may also predict (Tiingo; one request each per run)")
         p.add_argument("--hours", type=float, default=24, help="headline window in hours (default 24)")
         p.add_argument("--llm-provider", default="groq", choices=["anthropic", *PROVIDERS])
         p.add_argument("--llm-model", default=None)

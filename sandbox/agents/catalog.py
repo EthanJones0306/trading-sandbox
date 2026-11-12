@@ -155,6 +155,15 @@ OVERVIEWS: dict[str, dict[str, str]] = {
         "works": "Altcoin seasons and strong rotations, even in falling markets.",
         "struggles": "Bitcoin-led periods where altcoins lag, and sharp reversals of the leaders.",
     },
+    "leveraged_hold": {
+        "title": "Constant leverage",
+        "idea": "Holds the first asset (e.g. SPY) at a fixed multiple, like 2x, using borrowed money, and tops up or "
+                "trims the position as it drifts. The do-it-yourself alternative to a leveraged ETF such as SSO: "
+                "it pays margin interest instead of the ETF's fees, and rebalances less often, so it decays less in "
+                "choppy markets.",
+        "works": "Long, steady bull markets, where leverage multiplies the gains.",
+        "struggles": "Crashes (a 50% fall at 2x wipes the account out) and high interest rates.",
+    },
     "basis_trade": {
         "title": "Basis trade (cash and carry)",
         "idea": "Buys a coin on spot and shorts the same amount of its perpetual future. The two legs cancel out "
@@ -254,6 +263,7 @@ PARAM_HELP: dict[str, str] = {
     "long_exposure": "total size of the longs, as a multiple of the portfolio",
     "short_losers": "1 = also short the weakest coins",
     "n_assets": "how many coins it carries at once",
+    "leverage": "multiple of the portfolio held, e.g. 2 = 2x",
     "max_per_idea": "largest share of the portfolio one prediction can move (scaled by conviction/10)",
     "min_conviction": "ignore predictions below this conviction (1-10)",
     "stop_loss": "drop an idea once the price moves this much against it (0.08 = 8%)",

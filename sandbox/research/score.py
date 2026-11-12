@@ -99,20 +99,34 @@ def update_scorecard(entries: list[dict], path: str | os.PathLike, *, session=No
     session = session or requests.Session()
     latest_cache: dict[str, float | None] = {}
 
+    def stock_close_at(symbol: str, t: int) -> float | None:
+        """The last daily close on or before the day `t` falls in (None until that day has closed)."""
+        from sandbox.data import fetch_daily
+
+        bars = [b for b in fetch_daily(symbol, t - 10 * 86_400_000, t + 86_400_000) if b.open_time <= t]
+        return bars[-1].close if bars else None
+
     def latest(symbol: str) -> float | None:
         if symbol not in latest_cache:
             try:
+                if not symbol.endswith("USDT"):
+                    from sandbox.manual.trades import live_price
+
+                    latest_cache[symbol] = live_price(symbol)["price"]
+                    return latest_cache[symbol]
                 r = session.get(f"{BINANCE_SPOT}/ticker/price", params={"symbol": symbol}, timeout=20)
                 r.raise_for_status()
                 latest_cache[symbol] = float(r.json()["price"])
-            except (requests.RequestException, ValueError, KeyError):
+            except (requests.RequestException, RuntimeError, ValueError, KeyError):
                 latest_cache[symbol] = None
         return latest_cache[symbol]
 
     def price_at(symbol: str, t: int) -> float | None:
         try:
+            if not symbol.endswith("USDT"):
+                return stock_close_at(symbol, t)
             return binance_price_at(symbol, t, session)
-        except (requests.RequestException, ValueError, IndexError):
+        except (requests.RequestException, RuntimeError, ValueError, IndexError):  # incl. TiingoError
             return None
 
     card = score(entries, now_ms=now_ms if now_ms is not None else int(time.time() * 1000),

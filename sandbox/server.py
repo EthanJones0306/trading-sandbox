@@ -222,21 +222,42 @@ class ResultsStore:
         }
 
 
-def cached_prices(price_of, ttl: float = 30.0):
-    """`price_of` with each symbol's quote reused for `ttl` seconds (page refreshes stay cheap)."""
+def cached_prices(price_of, ttl: float = 30.0, stock_ttl: float | None = None, many=None):
+    """`price_of` with quotes reused for a while: `ttl` seconds for crypto, `stock_ttl` (default
+    10 x ttl) for stocks, since Tiingo's free plan allows 50 requests an hour. `many(symbols)`, if
+    given, fetches several at once and is exposed as `.many` for batch callers."""
     cache: dict[str, tuple[float, dict]] = {}
     lock = threading.Lock()
+    stock_ttl = ttl * 10 if stock_ttl is None else stock_ttl
+
+    def fresh(symbol: str) -> dict | None:
+        hit = cache.get(symbol)
+        limit = ttl if symbol.endswith("USDT") else stock_ttl
+        return hit[1] if hit and time.time() - hit[0] < limit else None
 
     def get(symbol: str) -> dict:
         with lock:
-            hit = cache.get(symbol)
-            if hit and time.time() - hit[0] < ttl:
-                return hit[1]
+            hit = fresh(symbol)
+        if hit is not None:
+            return hit
         quote = price_of(symbol)
         with lock:
             cache[symbol] = (time.time(), quote)
         return quote
 
+    def get_many(symbols) -> dict[str, dict]:
+        with lock:
+            out = {s: q for s in symbols if (q := fresh(s)) is not None}
+        missing = [s for s in symbols if s not in out]
+        if missing:
+            quotes = many(missing) if many is not None else {s: price_of(s) for s in missing}
+            with lock:
+                for s, q in quotes.items():
+                    cache[s] = (time.time(), q)
+            out.update(quotes)
+        return out
+
+    get.many = get_many
     return get
 
 
@@ -246,7 +267,8 @@ def make_handler(store: ResultsStore, dist_dir: Path = DIST_DIR, manual_ledger: 
     from sandbox.manual import trades as manual
 
     manual_ledger = manual_ledger or manual.DEFAULT_LEDGER
-    quotes = cached_prices(price_of or manual.live_price, price_ttl)
+    quotes = cached_prices(price_of or manual.live_price, price_ttl,
+                           many=None if price_of is not None else manual.live_prices)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "SandboxDashboard/1"

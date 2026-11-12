@@ -68,6 +68,11 @@ def _parser() -> argparse.ArgumentParser:
                      help="charge perpetual-futures funding on leveraged and short positions, from rates stored "
                           "by `download --funding`; coins can then only be levered or shorted once their "
                           "perpetual market existed")
+    run.add_argument("--margin-rate", type=float, default=None,
+                     help="stocks/ETFs: yearly interest on borrowed money for leveraged longs (e.g. 0.06), "
+                          "instead of crypto funding")
+    run.add_argument("--borrow-rate", type=float, default=None,
+                     help="stocks/ETFs: yearly fee on short positions (e.g. 0.005; default 0.005 with --margin-rate)")
     run.add_argument("--min-history-days", type=float, default=30.0,
                      help="with --universe: days a symbol must have traded before agents see it (default 30)")
     _run_args(run)
@@ -159,7 +164,10 @@ def _live_parser(sub) -> None:
     start.add_argument("--symbols", nargs="+", required=True, help="e.g. BTCUSDT ETHUSDT")
     start.add_argument("--agents", nargs="+", required=True,
                        help="agent specs, e.g. buy_and_hold sma_crossover:fast=10,slow=30")
-    start.add_argument("--interval", default="1h", help=f"one of {', '.join(data.INTERVAL_MS)}")
+    start.add_argument("--interval", default=None,
+                       help=f"one of {', '.join(data.INTERVAL_MS)} (default 1h for crypto, 1d for stocks)")
+    start.add_argument("--source", choices=["binance", "tiingo"], default="binance",
+                       help="binance: crypto pairs. tiingo: US stocks/ETFs on daily bars (needs TIINGO_API_KEY)")
     _cost_args(start)
     start.add_argument("--warmup-days", type=float, default=90.0,
                        help="days of history agents can see before go-live (default 90)")
@@ -532,6 +540,9 @@ def run_metadata(args) -> dict:
         meta["split"] = args.split
     if getattr(args, "funding", False):
         meta["funding"] = True
+    if getattr(args, "margin_rate", None) is not None or getattr(args, "borrow_rate", None) is not None:
+        meta["financing"] = {"margin_rate": args.margin_rate if args.margin_rate is not None else 0.06,
+                             "borrow_rate": args.borrow_rate if args.borrow_rate is not None else 0.005}
     if fallbacks:  # only when used, so older results keep their shape
         meta["llm_fallbacks"] = [f"{p}={m}" for p, m in fallbacks]
     return meta
@@ -556,6 +567,15 @@ def _backtest(candles, args, start_index: int = 0, listed=None, min_history_bars
         print(line)
     cost = CostModel(fee_bps=args.fee_bps, slippage_bps=args.slippage_bps)
     split_time = data.parse_date(args.split) if getattr(args, "split", None) else None
+    financing = None
+    if getattr(args, "margin_rate", None) is not None or getattr(args, "borrow_rate", None) is not None:
+        from .replay import Financing
+
+        rates = [r for r in (args.margin_rate, args.borrow_rate) if r is not None]
+        if any(not (math.isfinite(r) and 0 <= r < 1) for r in rates):
+            raise ValueError("--margin-rate and --borrow-rate must be yearly fractions between 0 and 1")
+        financing = Financing(margin_rate=args.margin_rate if args.margin_rate is not None else 0.06,
+                              borrow_rate=args.borrow_rate if args.borrow_rate is not None else 0.005)
     if split_time is not None and not first[start_index].open_time < split_time <= first[-1].open_time:
         raise ValueError("--split must fall inside the scored period (after its first bar, up to its last)")
     result = run_backtest(
@@ -569,8 +589,12 @@ def _backtest(candles, args, start_index: int = 0, listed=None, min_history_bars
         min_history_bars=min_history_bars,
         split_time=split_time,
         funding=funding,
+        financing=financing,
     )
     print(format_leaderboard(result))
+    for r in result.agents:
+        if r.extra.get("financing_paid"):
+            print(f"financing: {r.name} paid {r.extra['financing_paid']:,.2f} in margin interest and borrow fees")
     paid = [(r.name, r.extra["funding_paid"]) for r in result.agents if r.extra.get("funding_paid")]
     if paid:
         print()

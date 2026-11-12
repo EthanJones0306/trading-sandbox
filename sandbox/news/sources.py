@@ -137,6 +137,24 @@ def fetch_stablecoins(session) -> dict:
     return {"total_usd_bn": round(now / 1e9, 1), "change_1d_pct": _pct(now, day), "change_7d_pct": _pct(now, week)}
 
 
+def fetch_stock_market(symbols: Sequence[str], now_ms: int, fetch_daily=None) -> dict[str, dict]:
+    """Per US stock/ETF ticker: last close and 1-, 7- and 30-day change, from Tiingo daily bars
+    (one request per ticker). Tickers without data are left out."""
+    if fetch_daily is None:
+        from sandbox.data import fetch_daily
+    out: dict[str, dict] = {}
+    for symbol in symbols:
+        bars = fetch_daily(symbol, now_ms - 50 * 86_400_000, now_ms, now_ms=now_ms)
+        closes = [b.close for b in bars]
+        if len(closes) < 2:
+            continue
+        out[symbol] = {"price": closes[-1], "change_24h_pct": _pct(closes[-1], closes[-2]),
+                       "change_7d_pct": _pct(closes[-1], closes[-6]) if len(closes) >= 6 else None,
+                       "change_30d_pct": _pct(closes[-1], closes[-22]) if len(closes) >= 22 else None,
+                       "stock": True}
+    return out
+
+
 def fetch_market(session, symbols: Sequence[str]) -> dict[str, dict]:
     """Per Binance USDT symbol: price, 24h/7d/30d change, funding (yearly) and 7-day open interest change."""
     out: dict[str, dict] = {}
@@ -216,6 +234,7 @@ def collect(
     *,
     symbols: Sequence[str],
     queries: Sequence[str] = (),
+    stocks: Sequence[str] = (),
     feeds: Mapping[str, str] = RSS_FEEDS,
     hours: float = 24,
     now_ms: int | None = None,
@@ -258,6 +277,8 @@ def collect(
     snap["trending"] = attempt("CoinGecko trending", lambda: fetch_trending(session)) or []
     snap["stablecoins"] = attempt("Stablecoins", lambda: fetch_stablecoins(session))
     snap["market"] = attempt("Binance market", lambda: fetch_market(session, symbols)) or {}
+    if stocks:
+        snap["market"].update(attempt("Tiingo stocks", lambda: fetch_stock_market(stocks, now_ms)) or {})
     snap["hyperliquid"] = attempt("Hyperliquid", lambda: fetch_hyperliquid(session))
     snap["polymarket"] = attempt("Polymarket", lambda: fetch_polymarket(session)) or []
     return snap

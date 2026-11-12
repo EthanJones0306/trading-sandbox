@@ -30,7 +30,8 @@ def _start(args) -> int:
     if fallbacks:
         llm["fallbacks"] = [list(f) for f in fallbacks]
     config = new_config(
-        args.name, symbols=args.symbols, interval=args.interval, agents=args.agents, now_ms=now_ms(),
+        args.name, symbols=args.symbols, interval=args.interval or ("1d" if args.source == "tiingo" else "1h"),
+        agents=args.agents, now_ms=now_ms(), source=args.source,
         swarm_specialists=args.swarm_specialists, cash=args.cash, fee_bps=args.fee_bps,
         slippage_bps=args.slippage_bps, warmup_days=args.warmup_days, llm=llm,
     )
@@ -39,7 +40,8 @@ def _start(args) -> int:
         session = LiveSession(config, store, results_dir=args.results, fetch=data.fetch_klines, clock=now_ms,
                               log=lambda line: None, write=False)
     if is_permanent(session.error):
-        raise ValueError(f"cannot download {', '.join(config.symbols)} from Binance: {session.message}")
+        where = "Tiingo" if config.source == "tiingo" else "Binance"
+        raise ValueError(f"cannot download {', '.join(config.symbols)} from {where}: {session.message}")
     save_config(config, args.live_dir, replace=args.replace)
     session.write()
     history = session.sim.n_bars
