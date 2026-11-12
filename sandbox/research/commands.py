@@ -123,7 +123,7 @@ def add_parser(sub) -> None:
         p.add_argument("--hours", type=float, default=24, help="headline window in hours (default 24)")
         p.add_argument("--llm-provider", default="groq", choices=["anthropic", *PROVIDERS])
         p.add_argument("--llm-model", default=None)
-        p.add_argument("--llm-fallback", nargs="*", default=["mistral", "gemini"], metavar="PROVIDER[=MODEL]")
+        p.add_argument("--llm-fallback", nargs="*", default=["mistral"], metavar="PROVIDER[=MODEL]")
         p.add_argument("--llm-effort", default="low", choices=["low", "medium", "high", "xhigh", "max"])
         if name == "run":
             p.add_argument("--every-hours", type=float, default=6.0)

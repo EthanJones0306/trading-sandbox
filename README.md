@@ -236,7 +236,7 @@ Three agents work together, live and forward-only:
    - daily prices of US stocks and ETFs from Tiingo (`--stocks`, default SPY QQQ NVDA AAPL MSFT TSLA COIN MSTR):
      8 requests a run, 32 a day
 
-   An LLM (Groq, then Mistral or Gemini if it fails) turns that into a market view and up to 5 predictions:
+   An LLM (Groq, then Mistral if it fails) turns that into a market view and up to 5 predictions:
    coin or stock, long or short, conviction 1–10, horizon 1–30 days, the catalyst, and what would prove it wrong. Every run
    is appended to `data/research/journal.jsonl` with the prices at that moment, and nothing is ever edited.
 2. **Trader** (`news_trader` agent, in a live session). It trades the open predictions:
