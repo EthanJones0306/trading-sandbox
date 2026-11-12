@@ -17,6 +17,7 @@ export function Layout() {
             <NavLink to="/" end>Runs</NavLink>
             <NavLink to="/research">Research</NavLink>
             <NavLink to="/polymarket">Polymarket</NavLink>
+            <NavLink to="/my-trades">Ethan&apos;s trades</NavLink>
           </nav>
           <button type="button" className="btn btn-icon btn-ghost" onClick={toggle} aria-label={`Switch to ${next} theme`} title={`Switch to ${next} theme`}>
             {theme === "dark" ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}

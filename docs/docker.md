@@ -4,7 +4,7 @@ Two services share one image (`trading-sandbox:local`):
 
 | Service | What it does |
 | --- | --- |
-| `dashboard` | `python -m sandbox serve` on http://127.0.0.1:8765 (bound to localhost only), reading `./results` read-only |
+| `dashboard` | `python -m sandbox serve` on http://127.0.0.1:8765 (bound to localhost only), reading `./results` read-only; it writes only your paper-trade ledger in `./data/manual` |
 | `live` | `python -m sandbox live run --all`: runs every live session, writing `./data` and `./results` |
 | `research` | `python -m sandbox research run`: the news research analyst, every 6 hours (needs LLM keys in `.env`) |
 | `polymarket` | `python -m sandbox polymarket run`: Polymarket paper bets every hour (no account needed) |
@@ -60,7 +60,7 @@ docker compose down        # stops both; the live runner exits cleanly on SIGTER
 
 LLM agents and allocators read their keys (`ANTHROPIC_API_KEY`, …) from the environment. Put them in `.env` in
 the project root; the `live` service loads it if it exists (it is optional). `.env` is never copied into the
-image (`.dockerignore`), and the dashboard does not get it. Docker treats `$` in `.env` values as the start of a
+image (`.dockerignore`). The dashboard gets only `TIINGO_API_KEY`, for live stock prices on the Ethan's trades page. Docker treats `$` in `.env` values as the start of a
 variable, so if a key contains `$`, put the value in single quotes (`NAME='ab$cd'`).
 
 ## Where data lives

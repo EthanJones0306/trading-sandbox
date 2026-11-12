@@ -17,11 +17,16 @@ x-sandbox: &sandbox
 services:
   dashboard:
     <<: *sandbox
-    command: ["python", "-m", "sandbox", "serve", "--host", "0.0.0.0", "--port", "8765", "--results", "/app/results"]
+    command: ["python", "-m", "sandbox", "serve", "--host", "0.0.0.0", "--port", "8765", "--results", "/app/results",
+              "--manual-ledger", "/app/data/manual/trades.jsonl"]
     ports:
       - "127.0.0.1:8765:8765" # host-local only: the API has no authentication
+    environment:
+      # Only the Tiingo key, for live stock prices on the Ethan's trades page (from .env, if set).
+      TIINGO_API_KEY: ${TIINGO_API_KEY:-}
     volumes:
       - ./results:/app/results:ro
+      - ./data/manual:/app/data/manual # your paper-trade ledger: the dashboard's only write
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/runs', timeout=10)"]
       interval: 30s

@@ -88,6 +88,8 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--results", default="results", help="directory of results JSON files (default results)")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--manual-ledger", default="data/manual/trades.jsonl",
+                       help="your paper-trade ledger (the dashboard's Ethan's trades page)")
     serve.set_defaults(handler=_cmd_serve)
     _live_parser(sub)
     from .research.commands import add_parser as research_parser
@@ -96,7 +98,56 @@ def _parser() -> argparse.ArgumentParser:
     from .polymarket.commands import add_parser as polymarket_parser
 
     polymarket_parser(sub)
+    _mytrades_parser(sub)
     return p
+
+
+def _mytrades_parser(sub) -> None:
+    mt = sub.add_parser("mytrades", help="Your own paper trades, logged at live prices (Ethan's trades)")
+    cmds = mt.add_subparsers(required=True, metavar="mt_command", dest="mt_command")
+    o = cmds.add_parser("open", help="open a paper position at the live price, e.g. open NVDA short 1000")
+    o.add_argument("symbol", help="stock/ETF ticker (NVDA) or crypto pair (BTCUSDT)")
+    o.add_argument("side", choices=["long", "short"])
+    o.add_argument("amount", type=float, help="position size in dollars")
+    o.add_argument("--note", default="", help="why you're taking it")
+    o.add_argument("--stop", type=float, default=None, help="flag when the price reaches this level")
+    o.add_argument("--target", type=float, default=None)
+    c = cmds.add_parser("close", help="close a position at the live price")
+    c.add_argument("id")
+    c.add_argument("--note", default="")
+    cmds.add_parser("list", help="every trade with its P&L")
+    for p in (o, c, *cmds.choices.values()):
+        if not any(a.dest == "ledger" for a in p._actions):
+            p.add_argument("--ledger", default="data/manual/trades.jsonl")
+    mt.set_defaults(handler=_cmd_mytrades)
+
+
+def _cmd_mytrades(args) -> int:
+    from .manual import trades as manual
+
+    try:
+        if args.mt_command == "open":
+            t = manual.open_trade(args.ledger, symbol=args.symbol, side=args.side, amount=args.amount,
+                                  note=args.note, stop=args.stop, target=args.target)
+            print(f"opened {t['id']}: {t['side']} {t['symbol']} ${t['amount']:,.2f} at {t['price']:,.6g} "
+                  f"({t['source']}), fee ${t['fee']:.2f}")
+            return 0
+        if args.mt_command == "close":
+            c = manual.close_trade(args.ledger, args.id, note=args.note)
+            print(f"closed {args.id} at {c['price']:,.6g}: P&L ${c['pnl']:+,.2f}")
+            return 0
+    except manual.TradeError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    b = manual.book(args.ledger)
+    for t in b["trades"]:
+        pnl = "-" if t["pnl"] is None else f"${t['pnl']:+,.2f} ({t['result']:+.1%})"
+        flag = f" [{t['hit']} hit]" if t.get("hit") else ""
+        print(f"{t['id']} {t['status']:6} {t['side']:5} {t['symbol']:9} ${t['amount']:>10,.2f} in at "
+              f"{t['price']:,.6g} | {pnl}{flag} | {t['note'][:60]}")
+    s = b["summary"]
+    print(f"open P&L ${s['open_pnl']:+,.2f} on {s['open']} open; realized ${s['realized_pnl']:+,.2f} on {s['closed']} closed")
+    return 0
 
 
 def _live_parser(sub) -> None:
@@ -146,7 +197,7 @@ def _cmd_live(args) -> int:
 def _cmd_serve(args) -> int:
     from .server import DIST_DIR, make_server
 
-    server = make_server(args.results, args.host, args.port)
+    server = make_server(args.results, args.host, args.port, manual_ledger=args.manual_ledger)
     host, port = server.server_address[:2]
     print(f"Dashboard: http://{host}:{port}  (results from {Path(args.results).resolve()})")
     if not (DIST_DIR / "index.html").is_file():

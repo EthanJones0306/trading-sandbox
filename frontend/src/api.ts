@@ -228,6 +228,54 @@ export interface PolymarketScorecard {
   };
 }
 
+/** Your own paper trades (GET/POST /api/mytrades). */
+export interface MyTrade {
+  id: string;
+  time: number;
+  symbol: string;
+  asset_class: "stock" | "crypto";
+  side: "long" | "short";
+  amount: number;
+  quantity: number;
+  price: number;
+  source: string;
+  fee: number;
+  stop: number | null;
+  target: number | null;
+  note: string;
+  status: "open" | "closed";
+  mark?: number | null;
+  mark_error?: string;
+  exit_price?: number;
+  closed?: number;
+  close_note?: string;
+  pnl: number | null;
+  result: number | null;
+  hit?: "stop" | "target" | null;
+}
+
+export interface MyTradesBook {
+  updated: number;
+  trades: MyTrade[];
+  summary: { open: number; closed: number; open_pnl: number; realized_pnl: number; wins: number; exposure: number };
+  fee_bps: Record<string, number>;
+}
+
+async function postJson<T>(path: string, body: unknown): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch {
+    throw new ApiError("The sandbox API is not reachable.", null, true);
+  }
+  const data: unknown = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const message = typeof data === "object" && data !== null && "error" in data ? String(data.error) : response.statusText;
+    throw new ApiError(message, response.status, false);
+  }
+  return data as T;
+}
+
 /** A plain-English overview of one agent spec (GET /api/explain). */
 export interface StrategyOverview {
   spec: string;
@@ -447,6 +495,10 @@ export const api = {
 
   research: (signal?: AbortSignal) => getJson<ResearchScorecard>("/api/research", signal),
   polymarket: (signal?: AbortSignal) => getJson<PolymarketScorecard>("/api/polymarket", signal),
+  myTrades: (signal?: AbortSignal) => getJson<MyTradesBook>("/api/mytrades", signal),
+  openTrade: (t: { symbol: string; side: string; amount: number; note: string; stop?: number; target?: number }) =>
+    postJson<MyTrade>("/api/mytrades", { action: "open", ...t }),
+  closeTrade: (id: string, note: string) => postJson<MyTrade>("/api/mytrades", { action: "close", id, note }),
 
   explain(spec: string): Promise<StrategyOverview> {
     let pending = overviews.get(spec);

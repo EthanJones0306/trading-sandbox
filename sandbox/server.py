@@ -9,6 +9,12 @@ results files in `results/`:
   GET /api/explain?spec=<agent spec>    a plain-English overview of a strategy spec
   GET /api/research                     the research analyst's scorecard (research-scorecard.json)
   GET /api/polymarket                   Polymarket paper bets and backtest (polymarket-scorecard.json)
+  GET /api/mytrades                     your own paper trades, open ones marked to live prices
+  POST /api/mytrades                    log one: {"action": "open", "symbol", "side", "amount", "note",
+                                        "stop", "target"} or {"action": "close", "id", "note"}
+
+The only write is POST /api/mytrades, which appends to your paper-trade ledger. It accepts JSON
+from the dashboard itself only (same origin), up to 10 kB.
                                         query: offset (default 0), limit (default 200, max 1000)
 
 Results files hold every hourly equity point and every fill (often 10-20 MB), so the
@@ -23,6 +29,7 @@ import math
 import mimetypes
 import re
 import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -215,8 +222,31 @@ class ResultsStore:
         }
 
 
-def make_handler(store: ResultsStore, dist_dir: Path = DIST_DIR):
+def cached_prices(price_of, ttl: float = 30.0):
+    """`price_of` with each symbol's quote reused for `ttl` seconds (page refreshes stay cheap)."""
+    cache: dict[str, tuple[float, dict]] = {}
+    lock = threading.Lock()
+
+    def get(symbol: str) -> dict:
+        with lock:
+            hit = cache.get(symbol)
+            if hit and time.time() - hit[0] < ttl:
+                return hit[1]
+        quote = price_of(symbol)
+        with lock:
+            cache[symbol] = (time.time(), quote)
+        return quote
+
+    return get
+
+
+def make_handler(store: ResultsStore, dist_dir: Path = DIST_DIR, manual_ledger: str | Path | None = None,
+                 price_of=None, price_ttl: float = 30.0):
     dist_dir = dist_dir.resolve()
+    from sandbox.manual import trades as manual
+
+    manual_ledger = manual_ledger or manual.DEFAULT_LEDGER
+    quotes = cached_prices(price_of or manual.live_price, price_ttl)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "SandboxDashboard/1"
@@ -234,6 +264,8 @@ def make_handler(store: ResultsStore, dist_dir: Path = DIST_DIR):
                     return self._json(store.research())
                 if path == "/api/polymarket":
                     return self._json(store.polymarket())
+                if path == "/api/mytrades":
+                    return self._json(manual.book(manual_ledger, price_of=quotes))
                 if path == "/api/explain":
                     from sandbox.agents.catalog import explain
 
@@ -263,6 +295,47 @@ def make_handler(store: ResultsStore, dist_dir: Path = DIST_DIR):
                 return self._json({"error": str(e)}, status=404)
             except BadRequest as e:
                 return self._json({"error": str(e)}, status=400)
+
+        def do_POST(self):
+            path = unquote(urlparse(self.path).path)
+            if path != "/api/mytrades":
+                return self._json({"error": f"no API route {path}"}, status=404)
+            # Only the dashboard itself may write: same-origin JSON, small bodies.
+            origin = self.headers.get("Origin")
+            host = self.headers.get("Host", "")
+            if origin and origin not in (f"http://{host}", f"https://{host}"):
+                return self._json({"error": "cross-origin requests are not allowed"}, status=403)
+            if self.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none"):
+                return self._json({"error": "cross-site requests are not allowed"}, status=403)
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self._json({"error": "send JSON"}, status=415)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if not 0 < length <= 10_000:
+                return self._json({"error": "body must be 1 byte to 10 kB"}, status=413)
+            try:
+                body = json.loads(self.rfile.read(length))
+                if not isinstance(body, dict):
+                    raise ValueError
+            except ValueError:
+                return self._json({"error": "body is not a JSON object"}, status=400)
+            try:
+                if body.get("action") == "open":
+                    record = manual.open_trade(manual_ledger, symbol=body.get("symbol", ""), side=body.get("side", ""),
+                                               amount=body.get("amount"), note=body.get("note", ""),
+                                               stop=body.get("stop"), target=body.get("target"), price_of=quotes)
+                elif body.get("action") == "close":
+                    record = manual.close_trade(manual_ledger, str(body.get("id", "")), note=body.get("note", ""),
+                                                price_of=quotes)
+                else:
+                    return self._json({"error": 'action must be "open" or "close"'}, status=400)
+            except manual.TradeError as e:
+                return self._json({"error": str(e)}, status=400)
+            except Exception as e:  # e.g. the price service is down
+                return self._json({"error": f"could not get a live price ({type(e).__name__})"}, status=502)
+            return self._json(record, status=201)
 
         def _json(self, payload: Any, status: int = 200):
             body = json.dumps(payload, allow_nan=False).encode()
@@ -302,5 +375,7 @@ def make_handler(store: ResultsStore, dist_dir: Path = DIST_DIR):
 
 
 def make_server(results_dir: str | Path, host: str = "127.0.0.1", port: int = 8765,
-                dist_dir: Path = DIST_DIR) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer((host, port), make_handler(ResultsStore(results_dir), dist_dir))
+                dist_dir: Path = DIST_DIR, manual_ledger: str | Path | None = None,
+                price_of=None, price_ttl: float = 30.0) -> ThreadingHTTPServer:
+    return ThreadingHTTPServer((host, port), make_handler(ResultsStore(results_dir), dist_dir, manual_ledger, price_of,
+                                                          price_ttl))

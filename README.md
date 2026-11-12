@@ -255,6 +255,28 @@ the strike (reflection principle) for "hit". `sandbox/polymarket` reads Polymark
 - The backtest prices are past traded prices, which may not have been available to buy in thin markets.
 - The live paper bets, at real asks, are the real test. Fake money only.
 
+## Ethan's trades (your own paper trades)
+
+Log your own paper trades, on stocks and ETFs (e.g. NVDA) or crypto pairs (e.g. BTCUSDT), from the dashboard's
+**Ethan's trades** page or the CLI.
+- **Live prices only:** each trade is recorded at the live price the moment you log it (Tiingo for stocks,
+  Binance for crypto), so nothing can be backdated.
+- **Costs:** 0.02% a side for stocks, 0.15% for crypto.
+- **Tracking:** open positions are marked to live prices. An optional stop and target are flagged when hit
+  (closing is up to you).
+- **Record:** trades go to an append-only ledger, `data/manual/trades.jsonl`, with your note on why.
+
+```bash
+.venv/bin/python -m sandbox mytrades open NVDA short 1000 --note "Huang stepped down" --stop 180
+.venv/bin/python -m sandbox mytrades list
+.venv/bin/python -m sandbox mytrades close <id>
+```
+
+**Notes:**
+- Stock prices need `TIINGO_API_KEY`. They come from IEX: live during US market hours, last trade otherwise.
+- Short borrow fees aren't charged.
+- The dashboard's only write is this ledger, through `POST /api/mytrades`, which accepts same-origin JSON only.
+
 ## Quick start (backtests, without Docker)
 
 ```bash
