@@ -137,18 +137,31 @@ def fetch_stablecoins(session) -> dict:
     return {"total_usd_bn": round(now / 1e9, 1), "change_1d_pct": _pct(now, day), "change_7d_pct": _pct(now, week)}
 
 
-def fetch_stock_market(symbols: Sequence[str], now_ms: int, fetch_daily=None) -> dict[str, dict]:
-    """Per US stock/ETF ticker: last close and 1-, 7- and 30-day change, from Tiingo daily bars
-    (one request per ticker). Tickers without data are left out."""
+def fetch_stock_market(symbols: Sequence[str], now_ms: int, fetch_daily=None, quotes=None) -> dict[str, dict]:
+    """Per US stock/ETF ticker: the live price (Tiingo IEX, one request for all of them) and the
+    last close with its 1-, 7- and 30-day change (Tiingo daily bars, one request per ticker).
+
+    `price` is the live price, so predictions are recorded at what the stock trades at now, not
+    at a close that may be a day old. If the live quote fails, `price` is None (the prediction gets
+    no entry price rather than a stale one). Tickers without daily data are left out."""
     if fetch_daily is None:
         from sandbox.data import fetch_daily
+    if quotes is None:
+        from sandbox.manual.trades import live_prices as quotes
+    try:
+        live = quotes(list(symbols))
+    except Exception:
+        live = {}
     out: dict[str, dict] = {}
     for symbol in symbols:
         bars = fetch_daily(symbol, now_ms - 50 * 86_400_000, now_ms, now_ms=now_ms)
         closes = [b.close for b in bars]
         if len(closes) < 2:
             continue
-        out[symbol] = {"price": closes[-1], "change_24h_pct": _pct(closes[-1], closes[-2]),
+        now_price = (live.get(symbol) or {}).get("price")
+        out[symbol] = {"price": now_price, "last_close": closes[-1],
+                       "since_close_pct": _pct(now_price, closes[-1]) if now_price else None,
+                       "change_24h_pct": _pct(closes[-1], closes[-2]),
                        "change_7d_pct": _pct(closes[-1], closes[-6]) if len(closes) >= 6 else None,
                        "change_30d_pct": _pct(closes[-1], closes[-22]) if len(closes) >= 22 else None,
                        "stock": True}

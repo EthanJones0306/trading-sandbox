@@ -80,8 +80,11 @@ def briefing(snap: dict, *, tradable: Sequence[str], open_predictions: Sequence[
         for s in tradable:
             m = market.get(s)
             if m and m.get("stock"):
-                lines.append(f"- {s} (US stock/ETF, last close): ${m['price']:,.6g} | 1d {_fmt(m.get('change_24h_pct'))} | "
-                             f"7d {_fmt(m.get('change_7d_pct'))} | 30d {_fmt(m.get('change_30d_pct'))}")
+                now = (f"${m['price']:,.6g} now, {_fmt(m.get('since_close_pct'))} since the last close"
+                       if m.get("price") else "live price n/a")
+                lines.append(f"- {s} (US stock/ETF): {now} | last close ${m['last_close']:,.6g}: "
+                             f"1d {_fmt(m.get('change_24h_pct'))}, 7d {_fmt(m.get('change_7d_pct'))}, "
+                             f"30d {_fmt(m.get('change_30d_pct'))}")
             elif m:
                 lines.append(f"- {base(s)}: ${m['price']:,.6g} | 24h {_fmt(m.get('change_24h_pct'))} | "
                              f"7d {_fmt(m.get('change_7d_pct'))} | 30d {_fmt(m.get('change_30d_pct'))} | "
@@ -114,7 +117,7 @@ def briefing(snap: dict, *, tradable: Sequence[str], open_predictions: Sequence[
         for p in open_predictions:
             age = (now - p["made"]) / 86_400_000
             move = ""
-            if market.get(p["asset"]) and p.get("price"):
+            if (market.get(p["asset"]) or {}).get("price") and p.get("price"):
                 move = f", price since {_fmt((market[p['asset']]['price'] / p['price'] - 1) * 100)}"
             lines.append(f"- {p['direction']} {base(p['asset'])} conviction {p['conviction']}, {age:.1f} of "
                          f"{p['horizon_days']} days{move}: {p['catalyst']}")

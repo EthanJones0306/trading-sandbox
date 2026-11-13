@@ -142,22 +142,55 @@ def test_fetch_stock_market_changes():
             return []
         return [Candle(symbol, start + i * DAY, 0, 0, 0, 100.0 + i, 1.0) for i in range(30)]
 
-    m = fetch_stock_market(["NVDA", "NONE"], now, fetch_daily=fetch_daily)
+    m = fetch_stock_market(["NVDA", "NONE"], now, fetch_daily=fetch_daily,
+                           quotes=lambda syms: {"NVDA": {"price": 120.0}})
     assert list(m) == ["NVDA"]
     nvda = m["NVDA"]
-    assert nvda["price"] == 129 and nvda["stock"] is True
+    # predictions are recorded at the live price, not the (possibly day-old) close
+    assert nvda["price"] == 120 and nvda["last_close"] == 129 and nvda["stock"] is True
+    assert nvda["since_close_pct"] == pytest.approx((120 / 129 - 1) * 100, abs=0.01)
     assert nvda["change_24h_pct"] == pytest.approx((129 / 128 - 1) * 100, abs=0.01)
     assert nvda["change_7d_pct"] == pytest.approx((129 / 124 - 1) * 100, abs=0.01)
     assert nvda["change_30d_pct"] == pytest.approx((129 / 108 - 1) * 100, abs=0.01)
 
 
+def test_failed_live_quote_leaves_no_entry_price():
+    def fetch_daily(symbol, start, end, now_ms=None):
+        return [Candle(symbol, start + i * DAY, 0, 0, 0, 100.0, 1.0) for i in range(5)]
+
+    def broken(symbols):
+        raise RuntimeError("IEX down")
+
+    m = fetch_stock_market(["NVDA"], parse_date("2026-03-01"), fetch_daily=fetch_daily, quotes=broken)
+    assert m["NVDA"]["price"] is None and m["NVDA"]["last_close"] == 100
+
+
+def test_analyst_records_stock_calls_at_live_price():
+    from sandbox.research.analyst import analyze
+
+    snap = {"time": parse_date("2026-03-01"), "headlines": [], "market": {
+        "NVDA": {"price": 166.19, "last_close": 173.73, "since_close_pct": -4.34, "change_24h_pct": 1.0,
+                 "stock": True}}}
+    reply = {"market_view": "x", "regime": "neutral", "watchlist": [], "predictions": [
+        {"asset": "NVDA", "direction": "short", "conviction": 8, "horizon_days": 14, "catalyst": "c",
+         "invalidation": "i"}]}
+    caller = SimpleNamespace(provider="fake", issues=[],
+                             ask=lambda *a: {"text": __import__("json").dumps(reply), "model": "m"})
+    entry = analyze(snap, caller, tradable=["NVDA"])
+    assert entry["predictions"][0]["price"] == 166.19
+
+
 def test_briefing_lists_stocks_as_stocks():
     snap = {"time": parse_date("2026-03-01"), "headlines": [], "market": {
         "BTCUSDT": {"price": 70000, "change_24h_pct": 1.0},
-        "NVDA": {"price": 164.6, "change_24h_pct": -3.0, "change_7d_pct": None, "change_30d_pct": 5.0, "stock": True}}}
-    text = briefing(snap, tradable=["BTCUSDT", "NVDA"])
-    assert "Tradable assets: BTC, NVDA" in text
-    assert "- NVDA (US stock/ETF, last close): $164.6 | 1d -3.0% | 7d n/a | 30d +5.0%" in text
+        "NVDA": {"price": 164.6, "last_close": 170.0, "since_close_pct": -3.18, "change_24h_pct": -3.0,
+                 "change_7d_pct": None, "change_30d_pct": 5.0, "stock": True},
+        "SPY": {"price": None, "last_close": 700.0, "change_24h_pct": 0.5, "stock": True}}}
+    text = briefing(snap, tradable=["BTCUSDT", "NVDA", "SPY"])
+    assert "Tradable assets: BTC, NVDA, SPY" in text
+    assert ("- NVDA (US stock/ETF): $164.6 now, -3.2% since the last close | last close $170: "
+            "1d -3.0%, 7d n/a, 30d +5.0%") in text
+    assert "- SPY (US stock/ETF): live price n/a | last close $700" in text
     assert "- BTC: $70,000" in text
 
 
