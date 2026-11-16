@@ -3,6 +3,8 @@ import { useState } from "react";
 import { Fragment } from "react";
 import { api, type DecisionLogEntry, type Fill, type FillKind } from "../../api";
 import { decisionFor } from "./DecisionLog";
+import { Orders, Reason } from "./Reason";
+import { reasonSummary } from "../../lib/reason";
 import { useAsync } from "../../hooks/useAsync";
 import { fmtDateTime, fmtDecimal, fmtInt, fmtMoney, fmtSignedMoney, tone } from "../../lib/format";
 import { Card } from "../Card";
@@ -94,14 +96,20 @@ export function TradesTable({ runId, index, first, total, decisions = [] }: Prop
                         {f.kind === "liquidation" ? <span className="muted">Liquidated by the exchange</span> : why?.reason ? (
                           <button type="button" className="link-btn why-btn" aria-expanded={isOpen}
                             onClick={() => setOpen(isOpen ? null : offset + i)}>
-                            {isOpen ? "Hide" : why.reason.length > 70 ? `${why.reason.slice(0, 70)}…` : why.reason}
+                            {isOpen ? "Hide" : reasonSummary(why.reason, 70)}
                           </button>
                         ) : <span className="muted">—</span>}
                       </td>
                     </tr>
                     {isOpen && why?.reason && (
                       <tr className="detail-row">
-                        <td colSpan={9}><p>{why.reason}</p><p className="muted small">Decided {fmtDateTime(why.time)}: {why.orders.join(" · ")}</p></td>
+                        <td colSpan={9}>
+                          <div className="decision-head">
+                            <span className="muted small">Decided {fmtDateTime(why.time)}</span>
+                            <Orders orders={why.orders} />
+                          </div>
+                          <Reason reason={why.reason} />
+                        </td>
                       </tr>
                     )}
                     </Fragment>

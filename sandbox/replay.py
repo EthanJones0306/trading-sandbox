@@ -56,18 +56,58 @@ class Financing:
 DECISION_LOG_MAX = 2000  # most recent trading decisions kept per agent in a result
 
 
-def _describe(order: Order, account: Account) -> str:
-    """An order in plain words, e.g. "buy 0.12 BTCUSDT" or "open short ETHUSDT ($500 margin at 5x)"."""
-    if isinstance(order, MarketOrder):
-        side = order.side.value if isinstance(order.side, Side) else str(order.side)
-        return f"{side} {order.quantity:.6g} {order.symbol}"
-    if isinstance(order, OpenPosition):
-        direction = order.direction.value if isinstance(order.direction, Direction) else str(order.direction)
-        size = f"{order.quantity:.6g} units" if order.quantity is not None else f"${order.margin:,.2f} margin"
-        return f"open {direction} {order.symbol} ({size} at {order.leverage:g}x)"
-    position = account.positions.get(order.position_id)
-    what = f"{position.direction.value} {position.symbol}" if position else f"position {order.position_id}"
-    return f"close {'part of ' if order.quantity is not None else ''}{what}"
+def _money(value: float) -> str:
+    return f"${value:,.0f}" if abs(value) >= 100 else f"${value:,.2f}"
+
+
+def _short(symbol: str) -> str:
+    return symbol[:-4] if symbol.endswith("USDT") else symbol
+
+
+def _describe(orders: Sequence[Order], account: Account, closes: Mapping[str, float]) -> list[str]:
+    """Orders in plain words with their dollar value at the deciding bar's close, e.g. "Buy $1,005 of
+    BTC", "Open short ETH: $2,500 at 5x" or "Trim long ADA ($310)". Orders that do the same thing to
+    the same asset (e.g. trimming three ADA positions) are merged into one line."""
+    merged: dict[tuple, list] = {}  # key -> [template, value or None, quantity]
+    for order in orders:
+        if isinstance(order, MarketOrder):
+            side = order.side.value if isinstance(order.side, Side) else str(order.side)
+            key = (side, order.symbol)
+            template = side.capitalize() + " {value} of " + _short(order.symbol)
+            qty, price = order.quantity, closes.get(order.symbol)
+        elif isinstance(order, OpenPosition):
+            direction = order.direction.value if isinstance(order.direction, Direction) else str(order.direction)
+            key = ("open", direction, order.symbol, order.leverage)
+            template = f"Open {direction} {_short(order.symbol)}: {{value}} at {order.leverage:g}x"
+            price = closes.get(order.symbol)
+            qty = order.quantity if order.quantity is not None else (
+                order.margin * order.leverage / price if price else None)
+        else:
+            position = account.positions.get(order.position_id)
+            if position is None:
+                key, template, qty, price = ("close", order.position_id), f"Close position {order.position_id}", None, None
+            else:
+                verb = "Trim" if order.quantity is not None and order.quantity < position.quantity else "Close"
+                key = (verb, position.direction.value, position.symbol)
+                template = f"{verb} {position.direction.value} {_short(position.symbol)} ({{value}})"
+                qty = order.quantity if order.quantity is not None else position.quantity
+                price = closes.get(position.symbol)
+        value = qty * price if qty is not None and price else None
+        if key in merged:
+            entry = merged[key]
+            entry[1] = None if entry[1] is None or value is None else entry[1] + value
+            entry[2] = None if entry[2] is None or qty is None else entry[2] + qty
+        else:
+            merged[key] = [template, value, qty]
+    out = []
+    for template, value, qty in merged.values():
+        if "{value}" not in template:
+            out.append(template)
+        elif value is not None:
+            out.append(template.format(value=_money(value)))
+        else:
+            out.append(template.format(value=f"{qty:.6g} units" if qty is not None else "size unknown"))
+    return out
 
 
 class ReplaySnapshot:
@@ -397,7 +437,7 @@ class Simulation:
                 if self._pending[k]:  # a trade: record why (agents set `reason` while deciding)
                     reason = getattr(agent, "reason", None)
                     self.decision_logs[k].append({
-                        "time": time, "orders": [_describe(o, account) for o in self._pending[k]],
+                        "time": time, "orders": _describe(self._pending[k], account, closes),
                         "reason": reason if isinstance(reason, str) and reason else None})
         self._prev_time = time
         self.next_index += 1

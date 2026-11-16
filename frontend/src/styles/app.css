@@ -947,6 +947,74 @@ tr.flagged td.sticky-col {
   color: var(--text-primary);
   max-width: 80ch;
 }
+.order-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.order-chip {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.order-buy {
+  border-color: color-mix(in srgb, var(--up) 45%, transparent);
+  color: var(--up);
+}
+.order-sell {
+  border-color: color-mix(in srgb, var(--down) 45%, transparent);
+  color: var(--down);
+}
+.reason {
+  display: grid;
+  gap: 6px;
+  max-width: 80ch;
+  color: var(--text-primary);
+  justify-items: start;
+}
+.reason-headline {
+  margin: 0;
+  font-weight: 500;
+}
+.reason-sections {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.reason-section {
+  display: grid;
+  grid-template-columns: minmax(7rem, 11rem) 1fr;
+  gap: 2px 12px;
+}
+.reason-section dt {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  padding-top: 1px;
+  overflow-wrap: anywhere;
+}
+.reason-section dd {
+  margin: 0;
+  grid-column: 2;
+}
+.reason-section dd ul {
+  margin: 0;
+  padding-left: 1.1em;
+}
+@media (max-width: 640px) {
+  .reason-section {
+    grid-template-columns: 1fr;
+  }
+  .reason-section dd {
+    grid-column: 1;
+  }
+}
 .weights {
   display: flex;
   flex-wrap: wrap;

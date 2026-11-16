@@ -43,7 +43,8 @@ def test_only_decisions_that_trade_are_logged_with_their_orders():
     r = {a.name: a for a in run_backtest(data(30), [Quiet(), Once()], bars_per_year=DAILY).agents}
     assert r["Quiet"].extra["decision_log"] == []
     (entry,) = r["Once"].extra["decision_log"]
-    assert entry["orders"] == ["buy 0.01 BTCUSDT"] and entry["reason"] == "testing"
+    assert len(entry["orders"]) == 1 and entry["reason"] == "testing"
+    assert entry["orders"][0].startswith("Buy $") and entry["orders"][0].endswith(" of BTC")
     assert r["Once"].fills[0].time > entry["time"]  # filled at the next bar's open
 
 
@@ -72,7 +73,7 @@ def test_reasons_carry_numbers_and_risk_notes():
     logs = run_backtest(data(), [regime], bars_per_year=DAILY, start_index=60).agents[0].extra["decision_log"]
     assert any(e["reason"].startswith("Holding every asset") for e in logs)
     sells = [e for e in logs if "Regime filter:" in e["reason"]]
-    assert sells and all(o.startswith("sell") for e in sells for o in e["orders"])
+    assert sells and all(o.startswith("Sell $") for e in sells for o in e["orders"])
     assert "below its 50-day average" in sells[0]["reason"]
 
 
@@ -91,3 +92,28 @@ def test_polymarket_bets_record_why():
     why = book.explain_bet(m, 74_519.6, 0.42, 10.9, False, 0.184, 0.062, 0.085, offer)
     assert "BTC is at $74,519.6 (+2.0% to the strike)" in why and "42% yearly volatility" in why
     assert "chance of BTC reaching $76,000 is 18.4%" in why and "Buying YES at 0.085" in why
+
+
+def test_orders_read_in_dollars_and_repeats_merge():
+    from types import SimpleNamespace
+
+    from sandbox.replay import _describe
+    from sandbox.types import ClosePosition, Direction, OpenPosition
+
+    pos = lambda sym, qty, d=Direction.LONG: SimpleNamespace(symbol=sym, quantity=qty, direction=d)
+    account = SimpleNamespace(positions={1: pos("ADAUSDT", 1000), 2: pos("ADAUSDT", 1000), 3: pos("SOLUSDT", 5),
+                                         4: pos("ETHUSDT", 1, Direction.SHORT)})
+    closes = {"BTCUSDT": 80_000.0, "ADAUSDT": 0.5, "SOLUSDT": 150.0, "ETHUSDT": 2_000.0, "SPY": 700.0}
+    orders = [MarketOrder("BTCUSDT", Side.SELL, 0.0128443), MarketOrder("SPY", Side.BUY, 0.01),
+              ClosePosition(1, 400), ClosePosition(2, 200), ClosePosition(3), ClosePosition(4),
+              OpenPosition("ETHUSDT", Direction.SHORT, 124.37, 5)]
+    assert _describe(orders, account, closes) == [
+        "Sell $1,028 of BTC", "Buy $7.00 of SPY", "Trim long ADA ($300)", "Close long SOL ($750)",
+        "Close short ETH ($2,000)", "Open short ETH: $622 at 5x"]
+
+
+def test_news_trader_cuts_catalysts_at_a_word():
+    from sandbox.agents.news_trader import clip
+
+    assert clip("short and sweet", 160) == "short and sweet"
+    assert clip("reducing fee-burn pressure on ETH", 20) == "reducing fee-burn…"

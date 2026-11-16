@@ -10,6 +10,14 @@ from sandbox.portfolio.leverage import LeveragedStrategy
 from sandbox.research.journal import DAY_MS, DEFAULT_JOURNAL, predictions, read_entries
 
 
+
+def clip(text: str, limit: int) -> str:
+    """`text` cut to about `limit` characters at a word boundary, with an ellipsis if cut."""
+    text = " ".join(str(text).split())
+    if len(text) <= limit:
+        return text
+    return text[:limit].rsplit(" ", 1)[0].rstrip(",;:.") + "…"
+
 class NewsTrader(LeveragedStrategy):
     """Trades the research journal's open predictions (see `python -m sandbox research`).
 
@@ -89,7 +97,7 @@ class NewsTrader(LeveragedStrategy):
             self.traded.add(p["id"])
             days_left = (p["expires"] - now) / DAY_MS
             used.append(f"{p['direction']} {p['asset'].removesuffix('USDT')} {p['conviction']}/10 "
-                        f"({days_left:.1f} of {p['horizon_days']} days left): {p['catalyst'][:160]}")
+                        f"({days_left:.1f} of {p['horizon_days']} days left): {clip(p['catalyst'], 160)}")
         parts = []
         if used:
             parts.append("Analyst calls in force: " + "; ".join(used))

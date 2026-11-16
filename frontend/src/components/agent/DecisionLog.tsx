@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { DecisionLogEntry } from "../../api";
 import { fmtDateTime, fmtInt } from "../../lib/format";
 import { Card } from "../Card";
+import { Orders, Reason } from "./Reason";
 
 const PAGE = 15;
 
@@ -36,9 +37,9 @@ export function DecisionLog({ log }: { log: DecisionLogEntry[] }) {
               <li className="decision" key={`${d.time}-${i}`}>
                 <div className="decision-head">
                   <time dateTime={new Date(d.time).toISOString()}>{fmtDateTime(d.time)}</time>
-                  <span className="muted small">{d.orders.join(" · ")}</span>
+                  <Orders orders={d.orders} />
                 </div>
-                <p className="rationale">{d.reason ?? <span className="muted">No reason recorded.</span>}</p>
+                <Reason reason={d.reason} />
               </li>
             ))}
           </ol>

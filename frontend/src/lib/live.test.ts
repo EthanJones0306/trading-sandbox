@@ -14,6 +14,7 @@ import {
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
 const NOW = Date.UTC(2026, 10, 4, 12, 0);
 
 const live = (over: Partial<LiveInfo> = {}): LiveInfo => ({
@@ -71,9 +72,17 @@ describe("staleness", () => {
     expect(staleAfterMs("nonsense")).toBe(2 * HOUR + 5 * MIN); // assumes hourly
   });
   it("is stale only past the limit", () => {
-    expect(isStale(live({ updated_at: NOW - (2 * HOUR + 5 * MIN) }), NOW)).toBe(false);
-    expect(isStale(live({ updated_at: NOW - (2 * HOUR + 5 * MIN) - 1 }), NOW)).toBe(true);
+    const overdue = { next_bar_due: NOW - 2 * HOUR };
+    expect(isStale(live({ ...overdue, updated_at: NOW - (2 * HOUR + 5 * MIN) }), NOW)).toBe(false);
+    expect(isStale(live({ ...overdue, updated_at: NOW - (2 * HOUR + 5 * MIN) - 1 }), NOW)).toBe(true);
     expect(isStale(live({ updated_at: null }), NOW)).toBe(false);
+  });
+  it("is not stale while the next bar isn't due yet (a stock session over a weekend)", () => {
+    const quiet = { interval: "1d", updated_at: NOW - 3 * DAY };
+    expect(isStale(live({ ...quiet, next_bar_due: NOW + 8 * HOUR }), NOW)).toBe(false);
+    expect(isStale(live({ ...quiet, next_bar_due: NOW - DAY }), NOW)).toBe(false); // within a bar of due
+    expect(isStale(live({ ...quiet, next_bar_due: NOW - DAY - 6 * MIN }), NOW)).toBe(true);
+    expect(isStale(live({ ...quiet, next_bar_due: null }), NOW)).toBe(true);
   });
 });
 
@@ -85,9 +94,9 @@ describe("liveState", () => {
   });
   it("marks old running and waiting sessions stale, but keeps errors", () => {
     const old = NOW - 6 * HOUR;
-    expect(liveState(live({ updated_at: old }), NOW)).toBe("stale");
-    expect(liveState(live({ status: "waiting", updated_at: old }), NOW)).toBe("stale");
-    expect(liveState(live({ status: "error", updated_at: old }), NOW)).toBe("error");
+    expect(liveState(live({ updated_at: old, next_bar_due: old + HOUR }), NOW)).toBe("stale");
+    expect(liveState(live({ status: "waiting", updated_at: old, next_bar_due: old + HOUR }), NOW)).toBe("stale");
+    expect(liveState(live({ status: "error", updated_at: old, next_bar_due: old + HOUR }), NOW)).toBe("error");
   });
   it("handles missing or unexpected blocks", () => {
     expect(liveState(null, NOW)).toBe("unknown");

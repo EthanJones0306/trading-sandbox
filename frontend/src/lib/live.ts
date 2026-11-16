@@ -34,10 +34,16 @@ export function staleAfterMs(interval: string | null | undefined): number {
   return 2 * (intervalMs(interval) ?? HOUR) + 5 * MINUTE;
 }
 
-/** True when the runner has not touched the session for longer than `staleAfterMs`. */
-export function isStale(live: Pick<LiveInfo, "updated_at" | "interval">, now: number): boolean {
+/**
+ * True when the runner has not touched the session for longer than `staleAfterMs` and its next bar
+ * is more than a bar (plus five minutes) overdue. Sessions only write when something happens, so a
+ * stock session waiting out a weekend or holiday for its next daily bar is quiet, not stopped.
+ */
+export function isStale(live: Pick<LiveInfo, "updated_at" | "interval" | "next_bar_due">, now: number): boolean {
   if (typeof live.updated_at !== "number") return false;
-  return now - live.updated_at > staleAfterMs(live.interval);
+  if (now - live.updated_at <= staleAfterMs(live.interval)) return false;
+  if (typeof live.next_bar_due !== "number") return true;
+  return now > live.next_bar_due + (intervalMs(live.interval) ?? HOUR) + 5 * MINUTE;
 }
 
 /** The status to show. "stale" wins over running/waiting: the file says running, but nothing is running it. */
