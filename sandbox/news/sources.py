@@ -248,6 +248,7 @@ def collect(
     symbols: Sequence[str],
     queries: Sequence[str] = (),
     stocks: Sequence[str] = (),
+    stock_queries: Sequence[str] = (),
     feeds: Mapping[str, str] = RSS_FEEDS,
     hours: float = 24,
     now_ms: int | None = None,
@@ -275,6 +276,9 @@ def collect(
         snap["headlines"] += attempt(name, lambda u=url, n=name: fetch_feed(session, n, u)) or []
     for q in queries:
         snap["headlines"] += attempt(f"Google News: {q}", lambda q=q: fetch_google_news(session, q)) or []
+    for q in stock_queries:  # tagged, so the briefing can keep room for them among the crypto news
+        found = attempt(f"Google News: {q}", lambda q=q: fetch_google_news(session, q)) or []
+        snap["headlines"] += [{**h, "topic": "stocks"} for h in found]
     cutoff = now_ms - hours * 3_600_000
     seen: set[str] = set()
     fresh = []

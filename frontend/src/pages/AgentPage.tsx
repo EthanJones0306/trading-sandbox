@@ -36,7 +36,7 @@ function AgentView({ runId, agent, run }: { runId: string; agent: AgentDetail; r
     <>
       <div className="page-head">
         <nav className="crumbs" aria-label="Breadcrumb">
-          <Link to="/">Runs</Link>
+          <Link to="/">Overview</Link>
           <span aria-hidden="true">/</span>
           <Link to={`/runs/${encodeURIComponent(runId)}`}>{runId}</Link>
           <span aria-hidden="true">/</span>

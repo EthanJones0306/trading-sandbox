@@ -87,7 +87,7 @@ function TradeForm({ onDone }: { onDone: () => void }) {
           <legend>Side</legend>
           {(["long", "short"] as const).map((v) => (
             <button key={v} type="button" className={`btn${side === v ? " active" : ""}`} aria-pressed={side === v}
-              onClick={() => setSide(v)}>{v === "long" ? "Long (buy)" : "Short (sell)"}</button>
+              onClick={() => setSide(v)}>{v === "long" ? "Long" : "Short"}</button>
           ))}
         </fieldset>
         <label>Amount ($)<input type="number" min="1" step="any" value={amount} onChange={(e) => setAmount(e.target.value)} required /></label>

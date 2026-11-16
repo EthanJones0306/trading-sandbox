@@ -13,3 +13,4 @@ data/live/
 data/research/
 data/polymarket/
 data/manual/
+!.env.example

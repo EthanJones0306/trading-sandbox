@@ -1,15 +1,53 @@
 # Trading Sandbox
 
-A sandbox for testing trading agents on real crypto prices, with fake money:
+A sandbox for building and testing trading agents on real market prices with fake money. Nothing in
+it can place a real order.
 
-- **Backtests:** agents trade through past Binance price history, one hour at a time.
-- **Live paper trading:** agents trade each new hour as it closes, with real prices and simulated fills.
+![The dashboard's overview page](docs/images/overview.jpg)
 
-Both use the same engine. Every agent gets its own paper account, pays fees and slippage, and lands on a
-leaderboard against an equal-weight buy-and-hold benchmark.
+- **Backtests.** Agents trade through history: crypto from Binance, US stocks and ETFs from Tiingo.
+- **Live paper trading.** The same agents trade each new bar as it closes, on real prices with
+  simulated fills. Three sessions run in Docker: crypto, a news-driven crypto session, and stocks.
+- **Agents.** Rule-based strategies (trend, momentum, mean reversion, risk parity, leverage and
+  hedging), swarms that split money between strategies, and LLM agents on free API tiers.
+- **Research analyst.** An LLM reads crypto and stock news every 6 hours and writes predictions. A
+  news trader acts on them, and a scorekeeper grades every one.
+- **Polymarket.** Paper bets on crypto price markets, priced with a volatility model.
+- **Your own trades.** Log paper trades at the live price, tracked like the agents'.
+- **A dashboard** for all of it, with every trade's reasoning.
 
-The trading math (liquidation price, position P&L) comes from
-[crypto_data_pipeline](../crypto_data_pipeline). Here it is a pure in-memory engine.
+Every agent gets its own paper account, pays fees and slippage, and is ranked against a
+buy-and-hold benchmark. Backtests and live sessions run the same engine.
+
+| | |
+|---|---|
+| ![Leaderboard and returns](docs/images/leaderboard.jpg) | ![Decision log with each trade's reasoning](docs/images/decision-log.jpg) |
+
+## Documentation
+
+| Read | For |
+|---|---|
+| [docs/how-it-works.md](docs/how-it-works.md) | The architecture, the exact rules of a simulated trade, and the formula behind every figure |
+| [docs/api-keys.md](docs/api-keys.md) | Which keys you need, the free tiers, and how much of each limit this uses |
+| [docs/real-trading.md](docs/real-trading.md) | An honest assessment of what is missing before real money, and a staged path |
+| [docs/docker.md](docs/docker.md) | Running everything in Docker: keys, where data lives, live sessions |
+| [docs/swarm-design.md](docs/swarm-design.md) | How swarms allocate between strategies |
+
+**Not financial advice.** This is a research and learning tool. Simulated and paper results do not
+predict real ones.
+
+## Can I trust the numbers?
+
+Any results file can be recomputed from raw prices and its own trade ledger, without the engine's
+accounting code:
+
+```bash
+.venv/bin/python -m sandbox audit results/etf.json
+```
+
+It replays every fill to rebuild cash and holdings, checks each fill's price and fee, and recomputes
+the metrics. The backtests and the live session audited so far reconcile to the cent.
+[How it works](docs/how-it-works.md#checking-the-numbers-yourself) has the details and the formulas.
 
 ## Run everything with Docker
 
@@ -233,6 +271,8 @@ Three agents work together, live and forward-only:
    - Binance listing and delisting announcements
    - the Fear & Greed index, CoinGecko trending coins and stablecoin supply
    - Binance prices, funding and open interest, and Hyperliquid's markets (HYPE and pre-launch perpetuals)
+   - stock-market news from Google News: two market searches and one per company (`--stocks`), with a third of
+     the briefing's headline room kept for them
    - daily prices of US stocks and ETFs from Tiingo (`--stocks`, default SPY QQQ NVDA AAPL MSFT TSLA COIN MSTR):
      8 requests a run, 32 a day
 
@@ -389,15 +429,22 @@ Defaults: 0.10% fee per fill, 0.05% slippage, 0.4% maintenance margin. Change th
 | Path | What it does |
 |---|---|
 | `sandbox/types.py` | Shared contract: candles, orders, fills, portfolio view, `Agent` base class |
-| `sandbox/data/` | Binance downloader, SQLite candle store, synthetic price generator, timestamp alignment |
+| `sandbox/data/` | Binance and Tiingo downloaders, SQLite candle store, synthetic prices, calendars |
 | `sandbox/engine/` | `Account` ledger and `Broker` (fills, fees, slippage, leverage, liquidation) |
-| `sandbox/agents/` | Baselines, weight-based strategies, indicators, the Claude agent |
-| `sandbox/portfolio/` | Weight-strategy pipeline, risk overlays, rebalance rules, weights → orders |
-| `sandbox/live/` | Live paper-trading sessions and the runner that advances them each hour |
-| `Dockerfile`, `docker-compose.yml` | Dashboard and live-runner containers |
-| `sandbox/metrics.py` | Return, CAGR, Sharpe, Sortino, max drawdown, win rate, exposure, benchmark |
-| `sandbox/replay.py` | The runner that steps every agent through history |
-| `sandbox/cli.py` | `python -m sandbox {download,run,demo,agents}` |
+| `sandbox/replay.py` | The engine loop: steps every agent through bars, funding and financing |
+| `sandbox/metrics.py` | Return, CAGR, Sharpe, Sortino, max drawdown, win rate, exposure |
+| `sandbox/audit.py` | Independent recomputation of a results file (`python -m sandbox audit`) |
+| `sandbox/agents/` | Strategies, the LLM agent, the news trader, and the catalog behind the dashboard's descriptions |
+| `sandbox/portfolio/` | Weight-strategy pipeline, risk overlays, leverage, weights → orders |
+| `sandbox/swarm/` | Swarms: specialists, allocators, shadow accounts |
+| `sandbox/llm/` | LLM providers, fallback chain, response cache |
+| `sandbox/live/` | Live paper-trading sessions and the runner |
+| `sandbox/news/`, `sandbox/research/` | News sources, the research analyst, its journal and scorekeeper |
+| `sandbox/polymarket/` | Polymarket markets, pricing model, backtest and paper book |
+| `sandbox/manual/` | Your own paper trades |
+| `sandbox/server.py`, `frontend/` | The dashboard's API and its React app |
+| `sandbox/cli.py` | `python -m sandbox {download,run,demo,agents,live,research,polymarket,mytrades,audit,serve}` |
+| `Dockerfile`, `docker-compose.yml` | Dashboard, live runner, research and Polymarket services |
 
 ## Writing an agent
 
@@ -583,3 +630,6 @@ Options: `llm:decide_every=24,max_calls=200,warmup_days=7,rebalance_threshold=0.
   synthetic or anonymized prices.
 - **Overfitting:** tune parameters on one date range and judge them on a different one.
 - Fills assume your order is too small to move the price; very large orders on thin markets would fill worse in reality.
+- **Short live records:** a few weeks of paper results, in one kind of market, is not evidence of an edge.
+- **Not ready for real money:** there is no broker connection, kill switch or alerting.
+  [docs/real-trading.md](docs/real-trading.md) lists what is missing.

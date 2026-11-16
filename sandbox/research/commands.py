@@ -14,6 +14,18 @@ DEFAULT_COINS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "BNBUSDT", "DOGEUSD
                  "LINKUSDT", "SUIUSDT")
 DEFAULT_QUERIES = ("Hyperliquid", "bitcoin ETF", "crypto regulation", "stablecoin")
 DEFAULT_STOCKS = ("SPY", "QQQ", "NVDA", "AAPL", "MSFT", "TSLA", "COIN", "MSTR")
+# Google News searches for stock news (free, no key): two on the market, then one per company.
+MARKET_QUERIES = ("stock market today", "Federal Reserve interest rates")
+STOCK_NAMES = {"NVDA": "Nvidia", "AAPL": "Apple", "MSFT": "Microsoft", "TSLA": "Tesla", "COIN": "Coinbase",
+               "MSTR": "MicroStrategy", "AMZN": "Amazon", "GOOGL": "Alphabet", "META": "Meta", "AMD": "AMD"}
+INDEX_FUNDS = frozenset({"SPY", "QQQ", "DIA", "IWM", "VTI", "VOO"})  # covered by the market searches
+
+
+def stock_queries(stocks) -> list[str]:
+    """The stock-news searches for these tickers."""
+    if not stocks:
+        return []
+    return [*MARKET_QUERIES, *(f"{STOCK_NAMES.get(s, s)} stock" for s in stocks if s not in INDEX_FUNDS)]
 CHECK_SECONDS = 300  # how often the schedule re-checks the clock (see run_forever)
 
 
@@ -36,7 +48,8 @@ def run_once(args, log: Callable[[str], None] = print, collect=None, caller=None
     now = int(time.time() * 1000)
     open_preds = [p for p in predictions(read_entries(args.journal)) if p["made"] <= now < p["expires"]]
     snap = (collect or default_collect)(symbols=[c for c in coins if c not in stocks], queries=args.queries,
-                                        hours=args.hours, log=log, **({"stocks": stocks} if stocks else {}))
+                                        hours=args.hours, log=log,
+                                        **({"stocks": stocks, "stock_queries": stock_queries(stocks)} if stocks else {}))
     entry = analyze(snap, caller or _caller(args), tradable=coins, open_predictions=open_preds)
     append_entry(args.journal, entry)
     stamp = datetime.fromtimestamp(entry["time"] / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")

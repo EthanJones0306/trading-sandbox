@@ -108,9 +108,21 @@ code {
   background: var(--accent);
   color: #fff;
 }
+.brand {
+  white-space: nowrap;
+  flex: none;
+}
+.brand-mark {
+  flex: none;
+}
 .brand-sub {
   color: var(--text-muted);
   font-weight: 400;
+}
+@media (max-width: 640px) {
+  .brand-sub {
+    display: none;
+  }
 }
 
 .container {
@@ -1485,9 +1497,52 @@ tr.clickable:hover {
   border: 0;
   padding: 0;
   margin: 0;
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  align-content: start;
+}
+.side-toggle legend {
+  float: left; /* lets the legend sit in the grid as a full-width first row */
+  grid-column: 1 / -1;
+  width: 100%;
+}
+.side-toggle .btn {
+  min-height: 38px;
+  justify-content: center;
+  white-space: nowrap;
+  border-radius: 0;
+}
+.side-toggle .btn:first-of-type {
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+.side-toggle .btn:last-of-type {
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  margin-left: -1px;
+}
+.side-toggle .btn.active {
+  position: relative;
+}
+.section-title {
+  margin: 8px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+.section-title .muted {
+  font-weight: 400;
+  font-size: 13px;
+  margin-left: 6px;
+}
+.site-foot {
+  padding-top: 8px;
+  padding-bottom: 28px;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  max-width: 80ch;
+  margin-inline: auto;
+  text-align: center;
 }
 
 .side-toggle legend {

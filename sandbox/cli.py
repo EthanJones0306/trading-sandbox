@@ -104,6 +104,9 @@ def _parser() -> argparse.ArgumentParser:
 
     polymarket_parser(sub)
     _mytrades_parser(sub)
+    from .audit import add_parser as audit_parser
+
+    audit_parser(sub, DEFAULT_DB)
     return p
 
 

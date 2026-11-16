@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { api, type RunHeader } from "../api";
 import { LiveBadge } from "../components/Badges";
 import { EmptyState, ErrorState, Loading } from "../components/States";
+import { StatTile } from "../components/StatTile";
 import { useAsync } from "../hooks/useAsync";
 import { useNow, usePolling } from "../hooks/usePolling";
 import { fmtBytes, fmtDate, fmtDateTime, fmtIso, fmtPct, fmtPeriod, fmtPts, tone, benchmarkLabel, fmtSymbols } from "../lib/format";
@@ -15,12 +16,22 @@ export function RunsPage() {
   // New results files and live sessions' progress show up without a manual refresh.
   usePolling(refresh, LIVE_REFRESH_MS, !error);
   const runs = useMemo(() => (data ? liveFirst(data) : undefined), [data]);
+  const now = useNow(30_000);
+  const live = runs?.filter(isLiveRun) ?? [];
+  const backtests = runs?.filter((r) => !isLiveRun(r)) ?? [];
+  const running = live.filter((r) => ["running", "waiting"].includes(liveState(r.live ?? null, now)));
+  const top = live.reduce<RunHeader | null>(
+    (best, r) => ((r.best?.total_return ?? -Infinity) > (best?.best?.total_return ?? -Infinity) ? r : best), null);
+  const ahead = live.filter((r) => r.benchmark_return != null && (r.best?.total_return ?? -Infinity) > r.benchmark_return);
 
   return (
     <>
       <div className="page-head">
-        <h1>Backtest runs</h1>
-        <p className="secondary">Every results file in <code>results/</code>: live sessions first, then newest first.</p>
+        <h1>Overview</h1>
+        <p className="secondary">
+          Trading agents on paper money: live sessions trading real market prices as they arrive, and backtests on
+          history. Nothing here places a real order.
+        </p>
       </div>
       {error ? (
         <ErrorState error={error} onRetry={reload} />
@@ -39,8 +50,34 @@ export function RunsPage() {
           </p>
         </EmptyState>
       ) : (
-        <div className="run-grid">
-          {runs.map((run) => <RunCard key={run.id} run={run} />)}
+        <div className="stack">
+          {live.length > 0 && (
+            <>
+              <div className="tiles compact">
+                <StatTile label="Live sessions" value={`${running.length} of ${live.length}`} note="running now" />
+                <StatTile
+                  label="Best live agent"
+                  value={fmtPct(top?.best?.total_return ?? null)}
+                  tone={tone(top?.best?.total_return ?? null)}
+                  note={top?.best ? `${top.best.name} · ${top.id.replace(/^live-/, "")}` : "no trades yet"}
+                />
+                <StatTile label="Ahead of benchmark" value={`${ahead.length} of ${live.length}`} note="sessions whose best agent leads" />
+                <StatTile label="Backtests" value={String(backtests.length)} note="results on history" />
+              </div>
+              <section className="stack" aria-labelledby="live-heading">
+                <h2 id="live-heading" className="section-title">Live sessions</h2>
+                <div className="run-grid">{live.map((run) => <RunCard key={run.id} run={run} />)}</div>
+              </section>
+            </>
+          )}
+          {backtests.length > 0 && (
+            <section className="stack" aria-labelledby="backtests-heading">
+              <h2 id="backtests-heading" className="section-title">
+                Backtests <span className="muted">newest first</span>
+              </h2>
+              <div className="run-grid">{backtests.map((run) => <RunCard key={run.id} run={run} />)}</div>
+            </section>
+          )}
         </div>
       )}
     </>

@@ -15,7 +15,7 @@ export function RunHeader({ run }: { run: RunSummary }) {
   return (
     <div className="page-head">
       <nav className="crumbs" aria-label="Breadcrumb">
-        <Link to="/">Runs</Link>
+        <Link to="/">Overview</Link>
         <span aria-hidden="true">/</span>
         <span aria-current="page">{run.id}</span>
       </nav>

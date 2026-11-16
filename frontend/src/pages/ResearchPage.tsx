@@ -7,9 +7,10 @@ import { ApiError } from "../api";
 import { useAsync } from "../hooks/useAsync";
 import { useNow, usePolling } from "../hooks/usePolling";
 import { fmtDateTime, fmtInt, fmtPct, tone } from "../lib/format";
-import { fmtRelative } from "../lib/live";
+import { fmtRelative, fmtSpan } from "../lib/live";
 
 const REFRESH_MS = 60_000;
+const OVERDUE_MS = 13 * 3_600_000; // runs are every 6 hours: two missed runs and an hour's grace
 const REGIME_TEXT: Record<string, string> = { risk_on: "Risk-on", neutral: "Neutral", risk_off: "Risk-off" };
 
 /** The news research analyst: its latest view, every prediction, and how well they scored. */
@@ -24,8 +25,9 @@ export function ResearchPage() {
       <div className="page-head">
         <h1>Research analyst</h1>
         <p className="secondary">
-          An AI reads crypto news, exchange announcements, sentiment, funding and flows every few hours and writes
-          predictions. The news_trader agent trades them, and every prediction is graded when its horizon ends.
+          An AI reads crypto and stock-market news, exchange announcements, sentiment, funding and flows every 6
+          hours and writes predictions on coins and US stocks. The news_trader agent trades them, and every
+          prediction is graded when its horizon ends.
         </p>
       </div>
       {missing ? (
@@ -47,7 +49,7 @@ export function ResearchPage() {
             <StatTile
               label="Hit rate"
               value={data.overall.n ? fmtPct(data.overall.hit_rate, { sign: false }) : "—"}
-              note="beat the round-trip cost"
+              note={data.overall.n > 0 && data.overall.n < 30 ? `only ${data.overall.n} graded: too few to judge` : "beat the round-trip cost"}
             />
             <StatTile
               label="Average result"
@@ -74,6 +76,14 @@ function LatestRun({ run, now }: { run: ResearchRun; now: number }) {
       sub={`${fmtDateTime(run.time)} UTC (${fmtRelative(run.time, now)}) · ${run.model ?? run.provider ?? "unknown model"}`}
     >
       <div className="stack">
+        {now - run.time > OVERDUE_MS && (
+          <div className="callout warning" role="alert">
+            <div>
+              <strong>No research run for {fmtSpan(now - run.time)}.</strong> Runs are due every 6 hours, so the
+              research service has stopped or is failing. Check <code>docker compose logs research</code>.
+            </div>
+          </div>
+        )}
         {run.error ? (
           <div className="callout critical" role="alert"><div><strong>The analyst failed this run.</strong> {run.error}</div></div>
         ) : (

@@ -67,6 +67,9 @@ docker compose down        # stops both; the live runner exits cleanly on SIGTER
 
 ## API keys
 
+Copy `.env.example` to `.env` and fill in what you need. [api-keys.md](api-keys.md) explains each key, its free
+tier and how much of the limit this project uses.
+
 LLM agents and allocators read their keys (`ANTHROPIC_API_KEY`, …) from the environment. Put them in `.env` in
 the project root; the `live` service loads it if it exists (it is optional). `.env` is never copied into the
 image (`.dockerignore`). The dashboard gets only `TIINGO_API_KEY`, for live stock prices on the Ethan's trades page. Docker treats `$` in `.env` values as the start of a

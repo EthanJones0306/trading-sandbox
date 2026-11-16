@@ -194,6 +194,19 @@ def test_briefing_lists_stocks_as_stocks():
     assert "- BTC: $70,000" in text
 
 
+def test_briefing_with_stocks_and_everything_else():
+    """Regression: the stock lines once clobbered the briefing's clock, crashing on headlines."""
+    now = parse_date("2026-03-01")
+    snap = {"time": now, "market": {"NVDA": {"price": 164.6, "last_close": 170.0, "stock": True}},
+            "headlines": [{"title": "Nvidia falls", "source": "X", "published": now - 3_600_000, "summary": "s"}],
+            "announcements": [{"kind": "listing", "title": "New coin", "published": now - DAY}]}
+    opened = [{"asset": "NVDA", "direction": "short", "conviction": 8, "horizon_days": 14, "made": now - DAY,
+               "price": 170.0, "catalyst": "c"}]
+    text = briefing(snap, tradable=["NVDA"], open_predictions=opened)
+    assert "[1h ago, X] Nvidia falls" in text and "listing: New coin" in text
+    assert "short NVDA conviction 8, 1.0 of 14 days, price since -3.2%" in text
+
+
 # --- quotes for Ethan's trades: one Tiingo request for all stocks, cached longer ------------------------
 
 class FakeHTTP:
@@ -256,3 +269,19 @@ def test_book_uses_batch_quotes(tmp_path):
     book = manual.book(ledger, price_of=price_of)
     assert batches == [["NVDA", "SPY"]]
     assert book
+
+
+def test_stock_news_is_searched_and_keeps_room_in_the_briefing():
+    from sandbox.research.analyst import pick_headlines
+    from sandbox.research.commands import stock_queries
+
+    assert stock_queries([]) == []
+    assert stock_queries(["SPY", "NVDA", "XYZ"]) == ["stock market today", "Federal Reserve interest rates",
+                                                    "Nvidia stock", "XYZ stock"]
+    crypto = [{"title": f"c{i}", "published": 1000 - i} for i in range(100)]  # newer than every stock headline
+    stocks = [{"title": f"s{i}", "published": 500 - i, "topic": "stocks"} for i in range(40)]
+    picked = pick_headlines(crypto + stocks, 45)
+    assert len(picked) == 45 and sum(h.get("topic") == "stocks" for h in picked) == 15
+    assert [h["published"] for h in picked] == sorted((h["published"] for h in picked), reverse=True)
+    assert len(pick_headlines(crypto, 45)) == 45  # no stock news: all crypto
+    assert sum(h.get("topic") == "stocks" for h in pick_headlines(crypto[:10] + stocks, 45)) == 35  # spare room is used

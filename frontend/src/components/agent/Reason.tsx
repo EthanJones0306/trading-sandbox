@@ -3,6 +3,7 @@ import { orderTone, parseReason } from "../../lib/reason";
 
 const ALWAYS = new Set(["Targets", "Dropped"]);
 const FIRST = 3;
+const LISTS = new Set(["Analyst calls in force", "Dropped"]); // two of these are still a list, not a sentence
 
 /** An agent's reason as a headline plus labelled sections, one line per asset or idea. Long reasons
  * (a swarm's specialists) show the first sections and the targets, with the rest a click away. */
@@ -22,10 +23,10 @@ export function Reason({ reason }: { reason: string | null | undefined }) {
             <div className="reason-section" key={`${s.label ?? ""}-${i}`}>
               {s.label && <dt>{s.label}</dt>}
               <dd>
-                {s.items.length > 1 ? (
+                {s.items.length > 2 || (s.items.length === 2 && LISTS.has(s.label ?? "")) ? (
                   <ul>{s.items.map((item, j) => <li key={j}>{item}</li>)}</ul>
                 ) : (
-                  s.items[0]
+                  s.items.join("; ")
                 )}
               </dd>
             </div>
