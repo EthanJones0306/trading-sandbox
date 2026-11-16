@@ -52,6 +52,22 @@ class NewsTrader(LeveragedStrategy):
         self.journal_path = os.environ.get("SANDBOX_RESEARCH_JOURNAL", DEFAULT_JOURNAL)
         self.reset()
 
+    @property
+    def variant(self) -> str | None:
+        """A word for the dashboard's title when this isn't the standard version."""
+        return None if self.allow_short else "long only"
+
+    def describe_rule(self) -> str:
+        """What this instance does, in plain words, from its actual settings."""
+        sizing = (f"Each call with conviction {self.min_conviction}/10 or more gets up to {self.max_per_idea:.0%} of the "
+                  f"portfolio at 10/10 (scaled by conviction), until its horizon ends or the price moves "
+                  f"{self.stop_loss:.0%} against it. Total exposure is capped at {self.max_leverage:g}x the portfolio.")
+        if self.allow_short:
+            return f"Long and short: follows the analyst's calls in both directions. {sizing}"
+        return (f"Long only: follows the analyst's long calls and ignores its short calls, holding cash instead. "
+                f"{sizing} Run beside the standard version, it shows whether the analyst's edge comes from its "
+                f"bullish calls or its bearish ones.")
+
     def reset(self) -> None:
         self._cache: tuple[tuple, list] | None = None
         self.stopped: set[str] = set()

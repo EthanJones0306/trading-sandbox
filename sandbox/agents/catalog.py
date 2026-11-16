@@ -272,6 +272,13 @@ PARAM_HELP: dict[str, str] = {
     "exit_apr": "leave a coin when its recent funding drops below this a year",
 }
 
+# Settings that mean something different for one agent than for the strategies in PARAM_HELP.
+AGENT_PARAM_HELP: dict[str, dict[str, str]] = {
+    "news_trader": {
+        "allow_short": "1 = follow the analyst's short calls too, 0 = long only: skip short calls and hold cash",
+    },
+}
+
 _ALLOCATORS = {
     "equal": "every specialist manages an equal share",
     "momentum": "the specialists with the best recent risk-adjusted record get the money",
@@ -304,9 +311,15 @@ def explain(spec: str) -> dict[str, Any]:
         rule = _sentence(describe(agent)) + "".join(f" {x}" for x in _limits(agent))
     else:
         rule = " ".join((type(agent).__doc__ or "").split("\n\n")[0].split())
-        if isinstance(agent, LeveragedStrategy):
+        if hasattr(agent, "describe_rule"):
+            rule = agent.describe_rule()
+        elif isinstance(agent, LeveragedStrategy):
             rule = _sentence(rule) + f" Total exposure is capped at {agent.max_leverage:g}x the portfolio."
-    return _out(spec, key, OVERVIEWS[key], _sentence(rule), params, kind="strategy")
+    base = OVERVIEWS[key]
+    variant = getattr(agent, "variant", None)
+    if variant:
+        base = {**base, "title": f"{base['title']} ({variant})"}
+    return _out(spec, key, base, _sentence(rule), params, kind="strategy")
 
 
 def _limits(agent: WeightStrategy) -> list[str]:
@@ -332,7 +345,8 @@ def _out(spec, key, base, rule, params, kind) -> dict[str, Any]:
     return {
         "spec": spec, "key": key, "kind": kind, "title": base["title"], "rule": rule,
         "idea": base["idea"], "works": base["works"], "struggles": base["struggles"],
-        "settings": [{"name": k, "value": v, "help": PARAM_HELP.get(k, "")} for k, v in params.items()],
+        "settings": [{"name": k, "value": v, "help": AGENT_PARAM_HELP.get(key, {}).get(k) or PARAM_HELP.get(k, "")}
+                     for k, v in params.items()],
     }
 
 
