@@ -1,0 +1,19 @@
+# Azure override: pin each service to the exact image it ran on the laptop, never rebuild on the
+# 1 GiB VM (the frontend build would run it out of memory).
+services:
+  dashboard:
+    image: trading-sandbox:running-nov16
+    pull_policy: never
+    build: !reset null
+  live:
+    image: trading-sandbox:running-nov16
+    pull_policy: never
+    build: !reset null
+  polymarket:
+    image: trading-sandbox:running-nov16
+    pull_policy: never
+    build: !reset null
+  research:
+    image: trading-sandbox:local
+    pull_policy: never
+    build: !reset null

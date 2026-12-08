@@ -31,6 +31,7 @@ buy-and-hold benchmark. Backtests and live sessions run the same engine.
 | [docs/api-keys.md](docs/api-keys.md) | Which keys you need, the free tiers, and how much of each limit this uses |
 | [docs/real-trading.md](docs/real-trading.md) | An honest assessment of what is missing before real money, and a staged path |
 | [docs/docker.md](docs/docker.md) | Running everything in Docker: keys, where data lives, live sessions |
+| [docs/azure-deployment.md](docs/azure-deployment.md) | Hosting it 24/7 on an Azure VM: firewall, SSH tunnel, Tailscale, deploying updates |
 | [docs/swarm-design.md](docs/swarm-design.md) | How swarms allocate between strategies |
 
 **Not financial advice.** This is a research and learning tool. Simulated and paper results do not
