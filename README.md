@@ -15,6 +15,7 @@ it can place a real order.
 - **Polymarket.** Paper bets on crypto price markets, priced with a volatility model.
 - **Your own trades.** Log paper trades at the live price, tracked like the agents'.
 - **A dashboard** for all of it, with every trade's reasoning.
+- **Hosted 24/7** on an Azure VM, with the dashboard reachable privately over Tailscale.
 
 Every agent gets its own paper account, pays fees and slippage, and is ranked against a
 buy-and-hold benchmark. Backtests and live sessions run the same engine.
@@ -62,6 +63,36 @@ docker compose down                 # stop
 ```
 
 [docs/docker.md](docs/docker.md) has the details: keys, where data lives, and running backtests in Docker.
+
+## Hosting: Azure VM + Tailscale
+
+The live stack (live runner, research analyst, Polymarket bettor and dashboard) runs around the
+clock on a small Azure VM instead of a laptop, so hourly bars and the 6-hourly research runs never
+stall while the laptop sleeps.
+
+```
+ Mac (build machine)                     Azure VM, South Africa North (Ubuntu 24.04)
+ ───────────────────                     ───────────────────────────────────────────
+ docker buildx --platform linux/amd64    docker compose: live, research, polymarket, dashboard
+ docker save | ssh docker load  ───────▶ dashboard bound to 127.0.0.1:8765 only
+                                                  │
+ phone / laptop on the tailnet  ◀── HTTPS ── tailscale serve (tailnet only)
+```
+
+- **Server:** a free-tier `Standard_B2ats_v2` VM (2 vCPU, 1 GB RAM plus 2 GB swap), created with the
+  Azure CLI.
+- **Deploying:** images are built on the Mac for `linux/amd64` and copied over SSH, because building
+  the frontend would run a 1 GB machine out of memory.
+  [`deploy/azure/docker-compose.override.yml`](deploy/azure/docker-compose.override.yml) pins the VM
+  to those prebuilt images and turns builds off.
+- **Network security:** the Azure firewall (NSG) allows only SSH, and only from one home IP. The
+  dashboard has no login, so it is never exposed to the internet. Tailscale serves it over HTTPS
+  to my own signed-in devices only, with no inbound port opened.
+- **Data safety:** the laptop stack is stopped, not deleted, so it can be rolled back. Only one copy
+  ever runs at a time, so the trade ledgers can't diverge.
+
+[docs/azure-deployment.md](docs/azure-deployment.md) has every command: creating the VM, the
+firewall rule, the SSH tunnel, Tailscale, deploying updates and rolling back.
 
 ## Live paper trading
 
