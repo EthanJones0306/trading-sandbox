@@ -14,3 +14,7 @@ data/research/
 data/polymarket/
 data/manual/
 !.env.example
+
+# Claude Code: private machine notes
+CLAUDE.local.md
+.claude/settings.local.json
