@@ -154,7 +154,10 @@ class ResultsStore:
     def _header(self, run_id: str, data: dict) -> dict:
         path = self._path(run_id)
         agents = data["agents"]
-        best = max(agents, key=lambda a: (a.get("metrics") or {}).get("final_equity") or 0, default=None)
+        # An agent that never traded still holds its starting cash, so in a falling market it would "win"
+        # by doing nothing. Rank only agents that traded, unless none has yet.
+        traded = [a for a in agents if ((a.get("metrics") or {}).get("n_trades") or 0) > 0]
+        best = max(traded or agents, key=lambda a: (a.get("metrics") or {}).get("final_equity") or 0, default=None)
         return {
             "id": run_id,
             "file_size": path.stat().st_size,
@@ -170,7 +173,8 @@ class ResultsStore:
             "n_agents": len(agents),
             "benchmark_return": (data.get("benchmark") or {}).get("total_return"),
             "benchmark_symbol": data.get("benchmark_symbol"),  # None = equal-weight hold of all symbols
-            "best": {"name": best["name"], "total_return": best["metrics"].get("total_return")} if best else None,
+            "best": {"name": best["name"], "total_return": best["metrics"].get("total_return"),
+                     "n_trades": best["metrics"].get("n_trades")} if best else None,
         }
 
     def summary(self, run_id: str) -> dict:

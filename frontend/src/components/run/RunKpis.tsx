@@ -1,16 +1,16 @@
 import type { RunSummary } from "../../api";
 import { benchmarkLabel, fmtNum, fmtPct, tone } from "../../lib/format";
 import { MIN_ANNUALISE_DAYS, tooShortToAnnualise } from "../../lib/metrics";
+import { hasTraded, leader } from "../../lib/runs";
 import { StatTile } from "../StatTile";
 
 export function RunKpis({ run }: { run: RunSummary }) {
   const bench = run.benchmark?.total_return ?? null;
-  const ranked = run.agents.filter((a) => a.metrics.total_return !== null);
-  const best = ranked.reduce<(typeof ranked)[number] | undefined>(
-    (top, a) => (!top || (a.metrics.total_return ?? -Infinity) > (top.metrics.total_return ?? -Infinity) ? a : top),
-    undefined,
-  );
-  const bestSharpe = run.agents.reduce<(typeof run.agents)[number] | undefined>(
+  // Agents that never traded still hold their starting cash; they are not "beating" anything.
+  const ranked = run.agents.filter((a) => a.metrics.total_return !== null && hasTraded(a.metrics));
+  const best = leader(run.agents);
+  const idle = run.agents.length - run.agents.filter((a) => hasTraded(a.metrics)).length;
+  const bestSharpe = ranked.reduce<(typeof ranked)[number] | undefined>(
     (top, a) => (a.metrics.sharpe !== null && (!top || a.metrics.sharpe > (top.metrics.sharpe ?? -Infinity)) ? a : top),
     undefined,
   );
@@ -25,10 +25,10 @@ export function RunKpis({ run }: { run: RunSummary }) {
         note={run.benchmark ? `${benchmarkLabel(run.benchmark_symbol)} · Sharpe ${fmtNum(run.benchmark.sharpe)}` : "No benchmark in this file"}
       />
       <StatTile
-        label="Best agent return"
+        label="Leading agent"
         value={fmtPct(best?.metrics.total_return)}
         tone={tone(best?.metrics.total_return)}
-        note={best ? `${best.name} · Sharpe ${fmtNum(best.metrics.sharpe)}` : "—"}
+        note={best ? `${best.name} · Sharpe ${fmtNum(best.metrics.sharpe)}` : "no agent has traded yet"}
       />
       <StatTile
         label="Best Sharpe"
@@ -41,8 +41,9 @@ export function RunKpis({ run }: { run: RunSummary }) {
       />
       <StatTile
         label="Beating the benchmark"
-        value={beating === null ? "—" : `${beating} of ${run.agents.length}`}
-        note={beating === null ? "No benchmark to compare" : "agents with a higher total return"}
+        value={beating === null ? "—" : `${beating} of ${ranked.length}`}
+        note={beating === null ? "No benchmark to compare"
+          : `agents that traded and returned more${idle ? ` (${idle} haven't traded)` : ""}`}
       />
     </div>
   );

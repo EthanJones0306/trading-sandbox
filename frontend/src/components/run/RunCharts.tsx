@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { AgentSummary, RunSummary } from "../../api";
 import { makeGrid, resample, timeExtent, toDrawdowns, toReturns, toRows, type ChartRow } from "../../lib/curves";
 import { MAX_SERIES, select, seriesColor, toggle, type Selection } from "../../lib/selection";
+import { hasTraded } from "../../lib/runs";
 import { sortBy } from "../../lib/sort";
 import { Card } from "../Card";
 import type { TooltipSeries } from "../charts/ChartTooltip";
@@ -41,7 +42,12 @@ function rowsFor(p: Prepared, from: Prepared["returns"], keys: string[]): ChartR
 
 export function RunCharts({ run }: { run: RunSummary }) {
   const ranked = useMemo(() => sortBy(run.agents, (a) => a.metrics.total_return, "desc"), [run]);
-  const [selection, setSelection] = useState<Selection>(() => select(new Map(), ranked.slice(0, 5).map((a) => a.index)));
+  // "Top 5" means the five best agents that have actually traded; an idle agent's flat line says nothing.
+  const top5 = useMemo(() => {
+    const active = ranked.filter((a) => hasTraded(a.metrics));
+    return (active.length ? active : ranked).slice(0, 5);
+  }, [ranked]);
+  const [selection, setSelection] = useState<Selection>(() => select(new Map(), top5.map((a) => a.index)));
   const hasBenchmark = Boolean(run.benchmark_curve?.length);
   const [showBenchmark, setShowBenchmark] = useState(true);
 
@@ -60,7 +66,7 @@ export function RunCharts({ run }: { run: RunSummary }) {
   const drawdownRows = useMemo(() => rowsFor(prepared, prepared.drawdowns, keys), [prepared, keys]);
 
   const onGroup = (group: Group) => {
-    const pick: AgentSummary[] = group === "top" ? ranked.slice(0, 5) : ranked.filter((a) => a.kind === group);
+    const pick: AgentSummary[] = group === "top" ? top5 : ranked.filter((a) => a.kind === group);
     setSelection((prev) => select(prev, pick.slice(0, MAX_SERIES).map((a) => a.index)));
   };
 
@@ -104,7 +110,7 @@ export function RunCharts({ run }: { run: RunSummary }) {
         <Card id="risk-return" title="Risk vs return" sub="Annualised volatility against total return. Selected agents are coloured and labelled; ◆ is the benchmark.">
           <RiskReturnScatter agents={run.agents} benchmark={run.benchmark} selection={selection} />
         </Card>
-        <Card id="fees" title="Fees vs return" sub="Total fees paid (share of starting cash), with each agent's return and trade count.">
+        <Card id="fees" title="Fees vs return" sub="Total fees paid (share of starting cash), with each agent's return and trade count. Agents that paid no fees are left out.">
           <FeeBars agents={run.agents} startingCash={run.starting_cash} selection={selection} />
         </Card>
       </div>

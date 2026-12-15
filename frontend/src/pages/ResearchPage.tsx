@@ -33,8 +33,9 @@ export function ResearchPage() {
       {missing ? (
         <EmptyState title="No research yet">
           <p>
-            Run <code>python -m sandbox research once</code> from the project root, or start the Docker{" "}
-            <code>research</code> service, which runs every 6 hours.
+            The analyst hasn&apos;t written a report yet. It runs every 6 hours as the <code>research</code> service, and
+            its first predictions appear here after its first run. To run it once by hand:{" "}
+            <code>python -m sandbox research once</code>.
           </p>
         </EmptyState>
       ) : error ? (

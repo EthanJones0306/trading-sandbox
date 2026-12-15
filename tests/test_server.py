@@ -162,3 +162,16 @@ def test_explain_route(server):
     assert [s["name"] for s in data["settings"]] == ["lookback_days", "top_k"]
     for bad in ("nope", "dual_momentum:top_k=x", ""):
         assert get(f"{server}/api/explain?spec={bad}")[0] == 400
+
+
+def test_best_agent_ignores_agents_that_never_traded(tmp_path):
+    def agent(name, equity, trades):
+        return {"name": name, "metrics": {"final_equity": equity, "total_return": equity / 10000 - 1, "n_trades": trades}}
+    data = {"agents": [agent("idle", 10000.0, 0), agent("loser", 9500.0, 12), agent("winner", 9800.0, 3)]}
+    (tmp_path / "r.json").write_text(json.dumps(data))
+    (row,) = ResultsStore(tmp_path).list_runs()
+    assert row["best"] == {"name": "winner", "total_return": pytest.approx(-0.02), "n_trades": 3}
+    # When nobody has traded yet, the best is still reported (all are tied at their starting cash).
+    (tmp_path / "r.json").write_text(json.dumps({"agents": [agent("a", 10000.0, 0), agent("b", 10000.0, 0)]}))
+    (row,) = ResultsStore(tmp_path).list_runs()
+    assert row["best"]["name"] == "a"

@@ -417,7 +417,12 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 
 Every `--out results/<name>.json` file shows up in a local dashboard. It includes:
 
-- a leaderboard
+- an overview that leads with the live sessions: each one's status (sessions with an error, or that have stopped
+  updating, are listed first and called out), its leading agent and how far that agent is ahead of the benchmark.
+  Backtests sit in a folded section below
+- for each run, a one-line verdict ("DualMomentum leads at −4.3%, 28.1 pts ahead of the benchmark") and a
+  leaderboard with the main columns (more on request). Agents that haven't traded yet are greyed out, listed last,
+  and never counted as the leader: holding the starting cash isn't a result
 - equity and drawdown curves against the benchmark
 - risk vs return
 - fees vs return

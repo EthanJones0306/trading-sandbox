@@ -28,7 +28,10 @@ export function PolymarketPage() {
       </div>
       {missing ? (
         <EmptyState title="No Polymarket results yet">
-          <p>Run <code>python -m sandbox polymarket paper</code>, or start the Docker <code>polymarket</code> service.</p>
+          <p>
+            No paper bets have been placed yet. They appear here once the <code>polymarket</code> service has run. To
+            run a round by hand: <code>python -m sandbox polymarket paper</code>.
+          </p>
         </EmptyState>
       ) : error ? (
         <ErrorState error={error} onRetry={reload} />

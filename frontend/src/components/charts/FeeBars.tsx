@@ -12,7 +12,7 @@ interface Props {
 /** Fees as a share of starting cash, largest first, beside each agent's return and trade count. */
 export function FeeBars({ agents, startingCash, selection }: Props) {
   const rows = agents
-    .filter((a) => a.metrics.total_fees !== null)
+    .filter((a) => (a.metrics.total_fees ?? 0) > 0)
     .sort((a, b) => (b.metrics.total_fees ?? 0) - (a.metrics.total_fees ?? 0));
   const max = Math.max(...rows.map((a) => a.metrics.total_fees ?? 0), 0);
   if (!rows.length || max === 0) return <p className="muted">No fees were paid in this run.</p>;

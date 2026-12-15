@@ -74,7 +74,8 @@ export interface RunHeader {
   n_agents: number;
   benchmark_return: number | null;
   benchmark_symbol?: string | null; // e.g. "SPY"; null/absent = equal-weight hold of all symbols
-  best: { name: string; total_return: number | null } | null;
+  /** The agent with the highest equity among those that have traded (any agent if none has). */
+  best: { name: string; total_return: number | null; n_trades?: number | null } | null;
 }
 
 export type AgentKind = "strategy" | "swarm" | "llm";
