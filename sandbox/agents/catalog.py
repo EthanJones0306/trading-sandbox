@@ -179,7 +179,9 @@ OVERVIEWS: dict[str, dict[str, str]] = {
         "idea": "Acts on the research analyst: an AI that reads crypto news, exchange announcements, sentiment, "
                 "funding and flows every few hours and writes predictions (coin, long or short, conviction, "
                 "horizon, catalyst, what would prove it wrong). This agent sizes each idea by its conviction, "
-                "holds it until its horizon ends, and drops it if the price moves 8% against it.",
+                "holds it until its horizon ends, and drops it if the price moves 8% against it. Both count from when "
+                "the analyst started its run, so a call written late is held for less time, and its stop is "
+                "measured from the price the analyst saw, not the price the trade opened at.",
         "works": "Live, on markets moved by news the analyst catches early.",
         "struggles": "News that is already priced in, and confident-sounding but wrong reasoning. It can only be "
                      "judged going forward: the scorekeeper grades every prediction.",

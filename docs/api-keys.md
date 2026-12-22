@@ -13,7 +13,8 @@ below as "checked on 16 November 2026" and confirm on each provider's own limits
 | `GROQ_API_KEY` | The LLM behind the research analyst and LLM agents | Only for LLM features |
 | `MISTRAL_API_KEY` | Backup LLM when Groq is rate-limited or down | Recommended |
 | `OPENROUTER_API_KEY` | A second backup LLM | Optional |
-| `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` | Other LLM providers you can pick with `--llm-provider` | Optional (Anthropic is paid) |
+| `ANTHROPIC_API_KEY` | The [Claude shadow trial](claude-trial.md) (about $8–10 a month); also a provider you can pick with `--llm-provider` | Optional, paid. Without it the trial is skipped at no cost |
+| `GEMINI_API_KEY` | Another LLM provider you can pick with `--llm-provider` | Optional |
 
 Rule-based strategies, backtests on crypto, the dashboard and Polymarket paper betting need no key at all.
 
@@ -45,6 +46,11 @@ The free "Experiment" plan has to be **activated** in the console (it asks for a
 it allows your requests to be used for training). A key from an account without an active plan is
 refused with `429 Rate limit exceeded` and a limit of 0 requests a minute: if you see that, pick the
 plan under Workspace → Billing/Plans, then check Limits.
+
+On the free plan, the limits page lists more models than the API will serve. Checked on 23 November
+2026: `ministral-14b-2512` works (2 requests a minute, 40,000 tokens a minute), while
+`mistral-medium-latest` and `mistral-small-latest` return a limit of 0. The research service uses
+`ministral-14b-2512` as its backup.
 
 ### OpenRouter (optional second backup): [openrouter.ai](https://openrouter.ai)
 

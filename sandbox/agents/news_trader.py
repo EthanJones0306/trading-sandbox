@@ -25,6 +25,8 @@ class NewsTrader(LeveragedStrategy):
     `max_per_idea` x conviction/10 of the portfolio, long or short (shorts only with
     `allow_short` = 1), from the bar it was written until its horizon ends, or until the price
     moves `stop_loss` against it from the price it was made at (then it is dropped for good).
+    The horizon and the stop both count from when the run started (`made`), not from when the call
+    was written and traded (`visible`), so a slow run shortens the hold and shifts the stop.
     Ideas on the same coin add up, and the total is capped at `max_leverage`.
 
     Only predictions written before the end of the current bar are used, read from an
@@ -61,7 +63,9 @@ class NewsTrader(LeveragedStrategy):
         """What this instance does, in plain words, from its actual settings."""
         sizing = (f"Each call with conviction {self.min_conviction}/10 or more gets up to {self.max_per_idea:.0%} of the "
                   f"portfolio at 10/10 (scaled by conviction), until its horizon ends or the price moves "
-                  f"{self.stop_loss:.0%} against it. Total exposure is capped at {self.max_leverage:g}x the portfolio.")
+                  f"{self.stop_loss:.0%} against it. Both count from when the analyst's run started, not from when "
+                  f"the trade opened: a call written late is held for less time, and its stop is measured from the "
+                  f"price the analyst saw. Total exposure is capped at {self.max_leverage:g}x the portfolio.")
         if self.allow_short:
             return f"Long and short: follows the analyst's calls in both directions. {sizing}"
         return (f"Long only: follows the analyst's long calls and ignores its short calls, holding cash instead. "
@@ -93,7 +97,7 @@ class NewsTrader(LeveragedStrategy):
         used: list[str] = []
         stopped: list[str] = []
         for p in self._predictions():
-            if p["made"] > now or now >= p["expires"] or p["id"] in self.stopped:
+            if p["visible"] > now or now >= p["expires"] or p["id"] in self.stopped:
                 continue
             if p["conviction"] < self.min_conviction or p["asset"] not in trading:
                 continue

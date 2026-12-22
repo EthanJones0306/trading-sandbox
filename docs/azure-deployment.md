@@ -209,6 +209,12 @@ ssh azureuser@<vm-ip> 'cd ~/trading_sandbox && docker compose up -d'
 (Services pinned to `running-nov16` in `docker-compose.override.yml` won't pick it up until
 you change them to `trading-sandbox:local` there.)
 
+**Starting the Claude shadow trial** ([claude-trial.md](claude-trial.md)): deploy an image that has
+`sandbox/research/trial.py` and copy the updated `docker-compose.yml` to the server. Then add
+`ANTHROPIC_API_KEY=...` to the server's `~/trading_sandbox/.env` yourself, and run
+`docker compose up -d --force-recreate research` so the container reads it. Only the `research`
+service changes; the live sessions don't read the shadow journal, so their history is untouched.
+
 **Copying results back to the laptop:**
 ```bash
 rsync -az azureuser@<vm-ip>:trading_sandbox/results/ ~/Documents/portfolio/trading_sandbox/results/
@@ -228,9 +234,10 @@ and `az vm start …` brings it back. You shouldn't need to: the VM itself is fr
 - **Live is running the old 16 Nov code.** That version lets NewsTrader see a research call from when
   its run *started* rather than when it was *written*, so when the runner replays history (on every
   restart, including this move) it acts on some calls early. 7 of 62 journal entries are affected.
-  After the move, NewsTrader showed +32.3% against +31.6% in the laptop's last log. Your uncommitted
+  After the move, NewsTrader showed +32.3% against +31.6% in the laptop's last log. The
   fix in `journal.py` and `news_trader.py` closes this. Switching live/dashboard/Polymarket to
-  `trading-sandbox:local` deploys it, and NewsTrader's numbers will then be recomputed honestly.
+  `trading-sandbox:local` deploys it, and the NewsTrader agents' numbers (in both the news and the
+  stocks sessions) will then be recomputed honestly.
 - **Memory is tight.** About 510 MB of RAM in use plus about 590 MB in swap. It works, but the free machine
   has no room for your other projects.
 - **Student credit.** It runs out on 4 Dec 2027 or when the $100 is used up, whichever comes first.

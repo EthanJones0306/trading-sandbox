@@ -41,7 +41,7 @@ Tests never touch the network. Keep it that way: inject fetchers/clocks (see `ru
 | `sandbox/agents/` | Strategies; `__init__.py` has `REGISTRY` + `make_agent("key:param=v")`; `catalog.py` has the dashboard's plain-English overviews |
 | `sandbox/portfolio/`, `sandbox/swarm/` | Weight-strategy pipeline, risk overlays, leverage; swarms and allocators |
 | `sandbox/live/` | Live sessions (`session.py`), runner loop (`runner.py`), configs in `data/live/*.json` |
-| `sandbox/news/`, `sandbox/research/` | Research analyst (LLM, every 6 h), journal, scorekeeper |
+| `sandbox/news/`, `sandbox/research/` | Research analyst (LLM, every 6 h), journal, scorekeeper; `trial.py` is the Claude shadow trial (its decision rule is fixed: don't change it mid-trial) |
 | `sandbox/polymarket/` | Polymarket paper betting: markets, volatility pricing, book, backtest |
 | `sandbox/manual/` | "Ethan's trades": the owner's own paper trades |
 | `sandbox/llm/` | OpenAI-compatible providers, fallback chain, response cache (`data/llm_cache`) |
@@ -61,7 +61,8 @@ Tests never touch the network. Keep it that way: inject fetchers/clocks (see `ru
 3. **Replays never call an LLM for the past.** Already-traded bars run with LLM callers offline and
    read answers from `data/llm_cache`. Never clear or rewrite that cache; it is what makes LLM agents'
    live history reproducible.
-4. **Append-only records.** `data/research/journal.jsonl`, `data/polymarket/bets.jsonl` and
+4. **Append-only records.** `data/research/journal.jsonl`, `data/research/shadow-journal.jsonl` (the
+   Claude trial, `docs/claude-trial.md`), `data/polymarket/bets.jsonl` and
    `data/manual/trades.jsonl` are only ever appended to, at the prices of that moment. Never edit,
    reorder or backdate them. If a migration is truly needed, back up first to `data/research/backups/`
    (or alongside) and say so.

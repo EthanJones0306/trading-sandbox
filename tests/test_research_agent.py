@@ -193,6 +193,15 @@ def test_journal_appends_and_reads_back_skipping_broken_lines(tmp_path):
     assert read_entries(tmp_path / "missing.jsonl") == []
 
 
+def test_predictions_become_visible_when_their_run_was_written(tmp_path):
+    path = tmp_path / "j.jsonl"
+    append_entry(path, {"time": 5, "written": 9, "predictions": [pred()]})
+    append_entry(path, {"time": 20, "predictions": [pred()]})  # written before runs recorded it
+    late, old = predictions(read_entries(path))
+    assert (late["made"], late["visible"], late["expires"]) == (5, 9, 5 + 7 * D)
+    assert old["visible"] == old["made"] == 20
+
+
 # --- news trader --------------------------------------------------------------------------------
 
 def hourly(symbol, prices, start):
@@ -221,6 +230,17 @@ def test_news_trader_acts_only_after_a_prediction_was_written(tmp_path, monkeypa
     assert fills[0].quantity * 100 == pytest.approx(10_000 * 0.3 * 0.8, rel=1e-6)
     closes = [f for f in fills if f.kind == FillKind.CLOSE_SHORT]
     assert closes and closes[0].time == NOW + 27 * H  # its 1-day horizon ended: flat again
+
+
+def test_news_trader_waits_until_a_slow_run_was_written(tmp_path, monkeypatch):
+    # A run that starts just after bar 0 opens but is written during bar 2, as a slow news
+    # collection does: live, the trader could not see it at the end of bars 0 or 1, so a
+    # replay must not either.
+    entry = {"time": NOW + 1, "written": NOW + 2 * H + 1,
+             "predictions": [{**pred(conviction=8, horizon=1), "asset": "BTCUSDT", "price": 100.0}]}
+    _, sim = trader_run(tmp_path, monkeypatch, [entry], [100.0] * 30)
+    first = sim.accounts[0].fills[0]
+    assert first.kind == FillKind.OPEN_SHORT and first.time == NOW + 3 * H
 
 
 def test_news_trader_stops_out_and_respects_conviction_and_long_only(tmp_path, monkeypatch):
@@ -286,8 +306,10 @@ def test_run_once_writes_the_journal_and_scorecard(tmp_path, monkeypatch, capsys
     args = types.SimpleNamespace(coins=["btcusdt", "ETHUSDT", "HYPEUSDT"], queries=[], hours=24,
                                  journal=str(tmp_path / "j.jsonl"), scorecard=str(tmp_path / "card.json"))
     monkeypatch.setattr(commands, "update_scorecard", lambda entries, path: {"overall": {"n": 0}})
-    entry = commands.run_once(args, collect=lambda **kw: snap(), caller=FakeCaller(reply([pred()])))
+    entry = commands.run_once(args, collect=lambda **kw: snap(), caller=FakeCaller(reply([pred()])),
+                              clock=lambda: 1_794_000_123_456)
     assert entry["predictions"][0]["asset"] == "BTCUSDT" and len(read_entries(args.journal)) == 1
+    assert read_entries(args.journal)[0]["written"] == 1_794_000_123_456  # ms, from the clock, not snap["time"]
     assert "short BTCUSDT conviction 7" in capsys.readouterr().out
     failed = commands.run_once(args, collect=lambda **kw: snap(), caller=FakeCaller(error=RuntimeError("down")))
     assert failed["error"] and len(read_entries(args.journal)) == 2
@@ -322,3 +344,26 @@ def test_schedule_runs_promptly_after_a_long_sleep(tmp_path, monkeypatch):
     monkeypatch.setattr(commands, "run_once", lambda a, log: runs.append(clock["now"]))
     commands.run_forever(args, log=lambda *_: None)
     assert all(w <= commands.CHECK_SECONDS for w in waits) and runs
+
+
+@pytest.mark.parametrize("error, due_hours", [(None, 6.0), ("all providers down", 0.5)])
+def test_schedule_retries_a_failed_run_after_30_minutes(tmp_path, monkeypatch, error, due_hours):
+    """A run whose analyst failed is retried 30 minutes later; a good one waits the full 6 hours."""
+    args = types.SimpleNamespace(every_hours=6.0, coins=["BTCUSDT"], journal=str(tmp_path / "j.jsonl"))
+    append_entry(args.journal, {"time": 0, "predictions": [], **({"error": error} if error else {})})
+    clock = {"now": 0.0}
+    runs = []
+
+    class Stop:
+        def is_set(self):
+            return len(runs) >= 1
+
+        def wait(self, seconds):
+            clock["now"] += seconds
+
+    monkeypatch.setattr(commands.threading, "Event", Stop)
+    monkeypatch.setattr(commands.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(commands.time, "time", lambda: clock["now"])
+    monkeypatch.setattr(commands, "run_once", lambda a, log: runs.append(clock["now"]))
+    commands.run_forever(args, log=lambda *_: None)
+    assert runs == [due_hours * 3600]

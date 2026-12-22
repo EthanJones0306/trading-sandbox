@@ -1,8 +1,10 @@
 """The research journal: an append-only record of every analyst run and its predictions.
 
-One JSON object per line. Entries are only ever appended, each stamped with the time it was
-written, so anything reading the journal (the news trader, the scorekeeper) can use exactly
-what was known at a given time: no prediction can be edited after the fact.
+One JSON object per line. Entries are only ever appended, so no prediction can be edited after
+the fact. Each entry has two times: `time`, when its run started (the moment its prices and news
+describe), and `written`, when it was appended. A run can take many minutes, so anything acting on
+the journal (the news trader) must go by `written`: that is when a prediction could first be seen,
+live or in a replay. Entries from before `written` was recorded fall back to `time`.
 """
 from __future__ import annotations
 
@@ -47,10 +49,13 @@ def read_entries(path: str | os.PathLike) -> list[dict[str, Any]]:
 
 
 def predictions(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Every prediction, each with its entry's time (`made`) and expiry (`expires`), oldest first."""
+    """Every prediction, oldest first, each with its entry's time (`made`), when it was written
+    (`visible`; `made` for entries older than that field) and expiry (`expires`, from `made`)."""
     out = []
     for e in entries:
+        written = e.get("written")
+        visible = written if isinstance(written, int) and written >= e["time"] else e["time"]
         for i, p in enumerate(e.get("predictions") or []):
-            out.append({**p, "id": f"{e['time']}-{i}", "made": e["time"],
+            out.append({**p, "id": f"{e['time']}-{i}", "made": e["time"], "visible": visible,
                         "expires": e["time"] + int(p["horizon_days"] * DAY_MS)})
     return out

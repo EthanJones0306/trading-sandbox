@@ -24,7 +24,7 @@ prices.
 | Engine | `sandbox/engine/`, `sandbox/replay.py` | Steps through bars; fills orders; keeps each agent's cash, holdings and leveraged positions |
 | Agents | `sandbox/agents/`, `sandbox/portfolio/`, `sandbox/swarm/` | Decide what to hold. Rule-based strategies, swarms of strategies, LLM agents |
 | Live sessions | `sandbox/live/` | The same engine, fed each new bar as it closes. A restart replays the session exactly |
-| Research | `sandbox/news/`, `sandbox/research/` | An LLM analyst writes predictions every 6 hours; a scorekeeper grades them |
+| Research | `sandbox/news/`, `sandbox/research/` | An LLM analyst writes predictions every 6 hours; a scorekeeper grades them. A Claude shadow analyst answers the same briefings for a paired comparison ([trial](claude-trial.md)) |
 | Polymarket | `sandbox/polymarket/` | Paper bets on crypto price markets, priced with a volatility model |
 | Your trades | `sandbox/manual/` | Your own paper trades, logged at live prices |
 | Dashboard | `sandbox/server.py`, `frontend/` | Reads the results files and shows them. Local only |
@@ -140,5 +140,13 @@ Results audited this way on 16 November 2026 (largest difference found):
 - **Closed bars only.** A bar is used 20 seconds after it closes by the local clock, never while forming.
 - **Replay.** On restart the session replays every bar since it went live; rule-based agents reach
   the same state, and LLM agents read their earlier answers from a cache, not the API.
-- **Append-only records.** The research journal, the Polymarket bets and your own trades are only
-  ever added to, at the prices of that moment. Nothing can be backdated.
+- **Append-only records.** The research journal (and the Claude trial's shadow journal), the
+  Polymarket bets and your own trades are only ever added to, at the prices of that moment.
+  Nothing can be backdated.
+- **Analyst calls count from when they were written.** A research run can be written minutes or, if
+  the laptop sleeps mid-run, hours after it starts. Each journal entry now records both times, and
+  the news trader only acts on a call from the first bar that ends after it was written. Entries
+  without a write time fall back to their start time, so replaying them is not exact: a live
+  session saw some of those calls later than a replay does, and the NewsTrader agents in the news and
+  stocks sessions can trade differently from what they did live. No records were changed: older
+  journal entries are read as they are.

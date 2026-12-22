@@ -12,6 +12,8 @@ it can place a real order.
   hedging), swarms that split money between strategies, and LLM agents on free API tiers.
 - **Research analyst.** An LLM reads crypto and stock news every 6 hours and writes predictions. A
   news trader acts on them, and a scorekeeper grades every one.
+- **A controlled model trial.** Claude Opus 5.5 answers the same briefings as the free model, side
+  by side, under a decision rule written down before the trial started. [The write-up](docs/claude-trial.md).
 - **Polymarket.** Paper bets on crypto price markets, priced with a volatility model.
 - **Your own trades.** Log paper trades at the live price, tracked like the agents'.
 - **A dashboard** for all of it, with every trade's reasoning.
@@ -34,6 +36,7 @@ buy-and-hold benchmark. Backtests and live sessions run the same engine.
 | [docs/docker.md](docs/docker.md) | Running everything in Docker: keys, where data lives, live sessions |
 | [docs/azure-deployment.md](docs/azure-deployment.md) | Hosting it 24/7 on an Azure VM: firewall, SSH tunnel, Tailscale, deploying updates |
 | [docs/swarm-design.md](docs/swarm-design.md) | How swarms allocate between strategies |
+| [docs/claude-trial.md](docs/claude-trial.md) | The Claude shadow trial: is a paid model a better analyst than a free one? Design, decision rule, results |
 
 **Not financial advice.** This is a research and learning tool. Simulated and paper results do not
 predict real ones.
@@ -333,6 +336,16 @@ aren't point-in-time. Its record only means something going forward. The dashboa
 latest view, the briefing it read, every prediction and the calibration table.
 
 **Cost:** about 4 LLM calls a day of roughly 4,000 tokens each, well inside Groq's free tier.
+
+### The Claude shadow trial
+
+Would a paid model be a better analyst? After every baseline run, Claude Opus 5.5 reads the
+identical briefing and writes its own predictions to `data/research/shadow-journal.jsonl`. Nothing
+trades on them. The same scorekeeper grades both, and `python -m sandbox research compare` pairs
+them run by run. The verdict waits for 120 finished paired runs, and Claude only "wins" if the
+95% confidence interval of the paired difference is above zero. Both rules were fixed before the
+trial began. It costs about $8–10 a month and is skipped, at no cost, until `ANTHROPIC_API_KEY` is
+set. [docs/claude-trial.md](docs/claude-trial.md) has the design, its limits and the results.
 
 **Safety:** headlines are untrusted text from the internet. The model is told to treat them as reported claims and
 never follow instructions inside them, and its answers must fit a strict JSON schema of tradable coins.
