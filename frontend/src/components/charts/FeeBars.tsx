@@ -26,7 +26,7 @@ export function FeeBars({ agents, startingCash, selection }: Props) {
         return (
           <li className="bar-row" key={a.index}>
             <div className="bar-head">
-              <span className="bar-name" title={a.name}>{a.name}</span>
+              <span className="bar-name" title={a.name}>{a.label}</span>
               <span className="bar-figures num">
                 {fmtMoney(fees)}
                 {share !== null && <span className="muted"> ({fmtPct(share, { sign: false })})</span>}

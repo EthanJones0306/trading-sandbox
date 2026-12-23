@@ -3,7 +3,7 @@ import type { LiveInfo, Metrics } from "../api";
 import { fmtPct } from "./format";
 import { liveState, type LiveState } from "./live";
 
-type Named = { name: string; metrics: Metrics };
+type Named = { name: string; label?: string; metrics: Metrics };
 
 /** True once an agent has made at least one trade. An agent that never traded still holds its starting cash. */
 export function hasTraded(m: Metrics): boolean {
@@ -20,13 +20,13 @@ export function leader<T extends Named>(agents: readonly T[]): T | undefined {
   return top;
 }
 
-/** One sentence on who leads and by how much: "DualMomentum leads at −4.3%, 28.1 pts ahead of the benchmark." */
+/** One sentence on who leads and by how much: "Dual momentum leads at −4.3%, 28.1 pts ahead of the benchmark." */
 export function runVerdict(agents: readonly Named[], benchmark: Metrics | null): string {
   if (!agents.length) return "No agents in this run yet.";
   const top = leader(agents);
   if (!top) return "No agent has traded yet.";
   const ret = top.metrics.total_return ?? 0;
-  const head = `${top.name} leads at ${fmtPct(ret)}`;
+  const head = `${top.label ?? top.name} leads at ${fmtPct(ret)}`;
   const bench = benchmark?.total_return;
   if (bench == null) return `${head}.`;
   const pts = Math.round((ret - bench) * 1000) / 10; // percentage points, one decimal

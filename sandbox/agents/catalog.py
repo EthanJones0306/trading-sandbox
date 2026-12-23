@@ -41,7 +41,7 @@ OVERVIEWS: dict[str, dict[str, str]] = {
         "struggles": "Strong trends and crashes, where cheap keeps getting cheaper.",
     },
     "dual_momentum": {
-        "title": "Dual momentum",
+        "title": "Dual momentum (recent winners)",
         "idea": "Holds the recent winners: ranks assets by their return over a lookback period and holds the best "
                 "few, but only if they actually went up (otherwise cash). 'Relative' momentum picks the leaders; "
                 "'absolute' momentum keeps it out of falling markets.",
@@ -56,7 +56,7 @@ OVERVIEWS: dict[str, dict[str, str]] = {
         "struggles": "When every asset falls together; it never goes to cash.",
     },
     "sma_trend": {
-        "title": "Trend filter",
+        "title": "Trend filter (moving averages)",
         "idea": "Holds each asset only while its short-term average is above its long-term average (an uptrend), "
                 "otherwise keeps that share in cash. 50/200 days is the famous 'golden cross' setting.",
         "works": "Avoiding long bear markets; it usually cuts the worst falls a lot.",
@@ -91,7 +91,7 @@ OVERVIEWS: dict[str, dict[str, str]] = {
         "struggles": "When everything falls together, and in all-crypto baskets where everything is correlated.",
     },
     "vol_target_trend": {
-        "title": "Trend filter with a volatility target",
+        "title": "Trend filter sized by volatility",
         "idea": "The trend filter, plus a risk dial: it scales total exposure up or down so the portfolio's "
                 "expected yearly swings stay near a target (e.g. 20%), holding more cash when markets get wild.",
         "works": "Cutting drawdowns in turbulent periods while staying invested in calm uptrends.",
@@ -114,7 +114,7 @@ OVERVIEWS: dict[str, dict[str, str]] = {
         "struggles": "Periods where Bitcoin dominates for years (2023 onwards), and short-lived alt rallies.",
     },
     "xs_momentum": {
-        "title": "Cross-sectional momentum",
+        "title": "Cross-sectional momentum (top performers)",
         "idea": "Once a week, ranks the most-traded coins by their return over the past few weeks and holds the "
                 "top few, with calmer coins getting bigger slices. One of the best-documented effects in crypto "
                 "research.",
@@ -129,7 +129,7 @@ OVERVIEWS: dict[str, dict[str, str]] = {
         "struggles": "False breakouts in sideways markets, which cause many small losses.",
     },
     "levered_trend": {
-        "title": "Leveraged trend (long/short)",
+        "title": "Leveraged trend",
         "idea": "Bets on Bitcoin's direction with leverage: long while it is above its 200-day average, short "
                 "while below, sized so the position's yearly swings stay near a target. Calm uptrends get up "
                 "to 2x leverage; wild markets get less than 1x. Positions are perpetual futures, so they pay "
@@ -156,7 +156,7 @@ OVERVIEWS: dict[str, dict[str, str]] = {
         "struggles": "Bitcoin-led periods where altcoins lag, and sharp reversals of the leaders.",
     },
     "leveraged_hold": {
-        "title": "Constant leverage",
+        "title": "Leveraged buy and hold",
         "idea": "Holds the first asset (e.g. SPY) at a fixed multiple, like 2x, using borrowed money, and tops up or "
                 "trims the position as it drifts. The do-it-yourself alternative to a leveraged ETF such as SSO: "
                 "it pays margin interest instead of the ETF's fees, and rebalances less often, so it decays less in "
@@ -175,7 +175,7 @@ OVERVIEWS: dict[str, dict[str, str]] = {
                      "futures moving against it (not modelled here: futures are priced at spot).",
     },
     "news_trader": {
-        "title": "News trader",
+        "title": "AI news trader",
         "idea": "Acts on the research analyst: an AI that reads crypto news, exchange announcements, sentiment, "
                 "funding and flows every few hours and writes predictions (coin, long or short, conviction, "
                 "horizon, catalyst, what would prove it wrong). This agent sizes each idea by its conviction, "

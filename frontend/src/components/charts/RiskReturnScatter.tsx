@@ -63,7 +63,7 @@ export const RiskReturnScatter = memo(function RiskReturnScatter({ agents, bench
     const { volatility: x, total_return: y, sharpe } = a.metrics;
     if (x === null || y === null) continue;
     const slot = selection.get(a.index);
-    points.push({ x, y, sharpe, name: a.name, selected: slot !== undefined, benchmark: false,
+    points.push({ x, y, sharpe, name: a.label, selected: slot !== undefined, benchmark: false,
       color: slot === undefined ? "var(--muted-mark)" : seriesColor(slot) });
   }
   // Muted dots first so coloured ones draw on top.

@@ -37,6 +37,8 @@ from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import parse_qs, unquote, urlparse
 
+from sandbox.names import agent_label, run_title
+
 RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 SUMMARY_POINTS = 1500  # per curve in a run summary
 DETAIL_POINTS = 4000  # for a single agent's curve
@@ -167,8 +169,11 @@ class ResultsStore:
         # by doing nothing. Rank only agents that traded, unless none has yet.
         traded = [a for a in agents if ((a.get("metrics") or {}).get("n_trades") or 0) > 0]
         best = max(traded or agents, key=lambda a: (a.get("metrics") or {}).get("final_equity") or 0, default=None)
+        title, description = run_title(run_id)
         return {
             "id": run_id,
+            "title": title,  # plain-English names (sandbox/names.py) beside the recorded ones
+            "description": description,
             "file_size": path.stat().st_size,
             "modified": datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "symbols": data.get("symbols"),
@@ -182,7 +187,8 @@ class ResultsStore:
             "n_agents": len(agents),
             "benchmark_return": (data.get("benchmark") or {}).get("total_return"),
             "benchmark_symbol": data.get("benchmark_symbol"),  # None = equal-weight hold of all symbols
-            "best": {"name": best["name"], "total_return": best["metrics"].get("total_return"),
+            "best": {"name": best["name"], "label": agent_label(best["name"]),
+                     "total_return": best["metrics"].get("total_return"),
                      "n_trades": best["metrics"].get("n_trades")} if best else None,
         }
 
@@ -198,6 +204,7 @@ class ResultsStore:
                 {
                     "index": i,
                     "name": a["name"],
+                    "label": agent_label(a["name"]),
                     "kind": agent_kind(a.get("extra") or {}),
                     "metrics": a["metrics"],
                     "equity_curve": downsample(a.get("equity_curve") or [], SUMMARY_POINTS),
@@ -221,6 +228,8 @@ class ResultsStore:
         return {
             "index": index,
             "name": a["name"],
+            "label": agent_label(a["name"]),
+            "specialist_labels": specialist_labels(a.get("extra") or {}),
             "kind": agent_kind(a.get("extra") or {}),
             "metrics": a["metrics"],
             "equity_curve": downsample(a.get("equity_curve") or [], DETAIL_POINTS),
@@ -233,6 +242,16 @@ class ResultsStore:
             "errors": a.get("errors") or [],
             "extra": a.get("extra") or {},
         }
+
+
+def specialist_labels(extra: dict) -> dict[str, str]:
+    """Plain names for every specialist a swarm mentions (empty for other agents)."""
+    names = {r["name"] for r in extra.get("reports") or [] if r.get("name")}
+    for a in extra.get("allocations") or []:
+        names.update(a.get("allocation") or {})
+    for d in (extra.get("allocator") or {}).get("decisions") or []:
+        names.update(d.get("requested") or {}, d.get("allocation") or {})
+    return {n: agent_label(n) for n in sorted(names)}
 
 
 def cached_prices(price_of, ttl: float = 30.0, stock_ttl: float | None = None, many=None):

@@ -37,7 +37,7 @@ export function LiveCard({ run }: { run: RunSummary }) {
   return (
     <Card
       id="live"
-      title={<span className="live-title">Live session{live?.name ? <code>{live.name}</code> : null}<LiveBadge state={state} /></span>}
+      title={<span className="live-title">Live session<LiveBadge state={state} /></span>}
       sub={headline(state, live, interval, now)}
     >
       <div className="stack">

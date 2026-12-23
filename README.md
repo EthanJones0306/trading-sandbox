@@ -494,6 +494,7 @@ Defaults: 0.10% fee per fill, 0.05% slippage, 0.4% maintenance margin. Change th
 | `sandbox/polymarket/` | Polymarket markets, pricing model, backtest and paper book |
 | `sandbox/manual/` | Your own paper trades |
 | `sandbox/server.py`, `frontend/` | The dashboard's API and its React app |
+| `sandbox/names.py` | Plain-English names for runs and agents on the dashboard; the recorded names never change |
 | `sandbox/cli.py` | `python -m sandbox {download,run,demo,agents,live,research,polymarket,mytrades,audit,serve}` |
 | `Dockerfile`, `docker-compose.yml` | Dashboard, live runner, research and Polymarket services |
 

@@ -48,8 +48,8 @@ def test_news_trader_says_whether_it_shorts():
     from sandbox.agents.catalog import explain
 
     both, longs = explain("news_trader"), explain("news_trader:allow_short=0")
-    assert both["title"] == "News trader" and both["rule"].startswith("Long and short")
-    assert longs["title"] == "News trader (long only)"
+    assert both["title"] == "AI news trader" and both["rule"].startswith("Long and short")
+    assert longs["title"] == "AI news trader (long only)"
     assert longs["rule"].startswith("Long only") and "ignores its short calls" in longs["rule"]
     assert "30%" in longs["rule"] and "8%" in longs["rule"]  # built from the actual settings
     assert explain("news_trader:allow_short=0,stop_loss=0.1")["rule"].count("10%") == 1

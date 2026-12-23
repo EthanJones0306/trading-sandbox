@@ -18,9 +18,10 @@ export function RunHeader({ run }: { run: RunSummary }) {
       <nav className="crumbs" aria-label="Breadcrumb">
         <Link to="/">Overview</Link>
         <span aria-hidden="true">/</span>
-        <span aria-current="page">{run.id}</span>
+        <span aria-current="page">{run.title}</span>
       </nav>
-      <h1 className="page-title">{run.id}</h1>
+      <h1 className="page-title">{run.title}</h1>
+      {run.description && <p className="secondary">{run.description}</p>}
       <p className="verdict">{runVerdict(run.agents, run.benchmark)}</p>
       <dl className="facts">
         <div>
@@ -46,6 +47,10 @@ export function RunHeader({ run }: { run: RunSummary }) {
       <details className="run-details">
         <summary>Run details: bars, costs{llmModels.length ? ", LLM" : ""}{info ? " and how it was made" : ""}</summary>
         <dl className="facts">
+          <div>
+            <dt>Results file</dt>
+            <dd><code>{run.id}</code></dd>
+          </div>
           <div>
             <dt>Bars</dt>
             <dd>{fmtInt(run.n_bars)}{info ? ` × ${info.interval}` : ""}</dd>

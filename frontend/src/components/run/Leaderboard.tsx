@@ -85,7 +85,7 @@ export function Leaderboard({ run }: { run: RunSummary }) {
                   <th scope="row" className="left sticky-col" style={{ fontWeight: "inherit" }}>
                     <div className="agent-cell">
                       <span className="rank num">{traded ? rank : ""}</span>
-                      <Link to={`agents/${agent.index}`} title={agent.name}>{agent.name}</Link>
+                      <Link to={`agents/${agent.index}`} title={agent.name}>{agent.label}</Link>
                       {mixedKinds && <KindBadge kind={agent.kind} />}
                       {!traded && <span className="badge badge-idle">No trades</span>}
                       <IssueBadge errors={agent.n_errors} rejections={agent.n_rejections} />

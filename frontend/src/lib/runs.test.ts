@@ -31,6 +31,10 @@ describe("runVerdict", () => {
     const agents = [agent("idle", 0, 0), agent("DualMomentum", -0.043, 17)];
     expect(runVerdict(agents, m(-0.324, 0))).toBe("DualMomentum leads at −4.3%, 28.1 pts ahead of the benchmark.");
   });
+  it("uses the agent's plain name when it has one", () => {
+    const a = { ...agent("NewsTrader", 0.05, 2), label: "AI news trader · long only" };
+    expect(runVerdict([a], null)).toBe("AI news trader · long only leads at +5.0%.");
+  });
   it("says behind when the benchmark is higher", () => {
     expect(runVerdict([agent("A", 0.05, 2)], m(0.1, 0))).toBe("A leads at +5.0%, 5.0 pts behind the benchmark.");
   });

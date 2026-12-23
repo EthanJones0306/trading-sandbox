@@ -2,7 +2,7 @@
 # 1 GiB VM (the frontend build would run it out of memory).
 services:
   dashboard:
-    image: trading-sandbox:analyst-switch
+    image: trading-sandbox:plain-names
     pull_policy: never
     build: !reset null
   live:

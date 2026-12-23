@@ -4,7 +4,7 @@ import { sortBy } from "../../lib/sort";
 import { Card } from "../Card";
 
 /** Each specialist's latest track record, as the allocator last saw it, beside its current share. */
-export function SpecialistsTable({ reports, shares }: { reports: SpecialistReport[]; shares: Weights }) {
+export function SpecialistsTable({ reports, shares, labels }: { reports: SpecialistReport[]; shares: Weights; labels: Record<string, string> }) {
   const rows = sortBy(reports, (r) => shares[r.name] ?? 0, "desc");
   return (
     <Card id="specialists" title="Specialists" sub="Latest record of each specialist (at the last allocation)." flush>
@@ -30,7 +30,7 @@ export function SpecialistsTable({ reports, shares }: { reports: SpecialistRepor
             {rows.map((r) => (
               <tr key={r.name}>
                 <td className="left wrap">
-                  <div style={{ fontWeight: 500 }}>{r.name}</div>
+                  <div style={{ fontWeight: 500 }}>{labels[r.name] ?? r.name}</div>
                   <div className="muted" style={{ fontSize: 12 }}>{r.description}</div>
                 </td>
                 <td className="num">{fmtPct(shares[r.name] ?? 0, { sign: false })}</td>

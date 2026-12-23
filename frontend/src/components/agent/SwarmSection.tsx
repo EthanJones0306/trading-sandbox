@@ -9,18 +9,18 @@ import { SpecialistsTable } from "./SpecialistsTable";
 import { UsageCard } from "./UsageCard";
 
 /** A swarm's allocations over time, its specialists' records and, for an LLM allocator, its usage and decisions. */
-export function SwarmSection({ extra, endTime }: { extra: AgentExtra; endTime: number | null }) {
+export function SwarmSection({ extra, endTime, labels }: { extra: AgentExtra; endTime: number | null; labels: Record<string, string> }) {
   const allocations = extra.allocations ?? [];
   const reports = extra.reports ?? [];
   const chart = useMemo(() => {
     // Specialists get the categorical slots (folded to fit); idle capital is a neutral "Cash" band on top.
     const keys = orderedKeys(allocations.map((a) => a.allocation), reports.map((r) => r.name));
     const folded = foldShares(allocations, keys, MAX_SERIES);
-    const series = folded.keys.map((k, i) => ({ key: k, name: k, color: k === OTHER ? "var(--muted-mark)" : seriesColor(i) }));
+    const series = folded.keys.map((k, i) => ({ key: k, name: labels[k] ?? k, color: k === OTHER ? "var(--muted-mark)" : seriesColor(i) }));
     const shares = withCash(folded.allocations);
     if (shares.some((a) => (a.allocation[CASH] ?? 0) > 0)) series.push({ key: CASH, name: CASH, color: "var(--neutral-fill)" });
     return { series, rows: stepRows(shares, series.map((s) => s.key), endTime) };
-  }, [allocations, reports, endTime]);
+  }, [allocations, reports, endTime, labels]);
 
   const latest = allocations[allocations.length - 1]?.allocation ?? {};
   const allocator = extra.allocator;
@@ -40,9 +40,9 @@ export function SwarmSection({ extra, endTime }: { extra: AgentExtra; endTime: n
           <p className="muted">No allocations were recorded.</p>
         )}
       </Card>
-      {reports.length > 0 && <SpecialistsTable reports={reports} shares={latest} />}
+      {reports.length > 0 && <SpecialistsTable reports={reports} shares={latest} labels={labels} />}
       {usesLlm && allocator && <UsageCard usage={allocator} title="LLM allocator usage" />}
-      {usesLlm && <SwarmDecisions decisions={allocator?.decisions ?? []} />}
+      {usesLlm && <SwarmDecisions decisions={allocator?.decisions ?? []} labels={labels} />}
     </>
   );
 }

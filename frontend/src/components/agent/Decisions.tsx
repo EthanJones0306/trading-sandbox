@@ -71,7 +71,7 @@ export function LlmDecisions({ decisions }: { decisions: LlmDecision[] }) {
   );
 }
 
-export function SwarmDecisions({ decisions }: { decisions: SwarmDecision[] }) {
+export function SwarmDecisions({ decisions, labels }: { decisions: SwarmDecision[]; labels: Record<string, string> }) {
   return (
     <Card id="decisions" title="Allocator decisions" sub="What the model asked for and what the swarm applied after its limits. Times are UTC.">
       <Timeline
@@ -94,7 +94,7 @@ export function SwarmDecisions({ decisions }: { decisions: SwarmDecision[] }) {
                     const app = d.allocation[n] ?? 0;
                     return (
                       <tr key={n}>
-                        <td className="left">{n}</td>
+                        <td className="left">{labels[n] ?? n}</td>
                         <td className="num">{fmtPct(req, { sign: false })}</td>
                         <td className={`num${Math.abs(req - app) > 1e-6 ? " changed" : ""}`}>{fmtPct(app, { sign: false })}</td>
                       </tr>

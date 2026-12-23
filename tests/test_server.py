@@ -158,7 +158,7 @@ def test_explain_route(server):
     status, _, body = get(f"{server}/api/explain?spec=dual_momentum%3Alookback_days%3D90%2Ctop_k%3D3")
     assert status == 200
     data = json.loads(body)
-    assert data["title"] == "Dual momentum" and data["rule"].startswith("Holds the 3 best performers over 90 days")
+    assert data["title"] == "Dual momentum (recent winners)" and data["rule"].startswith("Holds the 3 best performers over 90 days")
     assert [s["name"] for s in data["settings"]] == ["lookback_days", "top_k"]
     for bad in ("nope", "dual_momentum:top_k=x", ""):
         assert get(f"{server}/api/explain?spec={bad}")[0] == 400
@@ -170,7 +170,7 @@ def test_best_agent_ignores_agents_that_never_traded(tmp_path):
     data = {"agents": [agent("idle", 10000.0, 0), agent("loser", 9500.0, 12), agent("winner", 9800.0, 3)]}
     (tmp_path / "r.json").write_text(json.dumps(data))
     (row,) = ResultsStore(tmp_path).list_runs()
-    assert row["best"] == {"name": "winner", "total_return": pytest.approx(-0.02), "n_trades": 3}
+    assert row["best"] == {"name": "winner", "label": "winner", "total_return": pytest.approx(-0.02), "n_trades": 3}
     # When nobody has traded yet, the best is still reported (all are tied at their starting cash).
     (tmp_path / "r.json").write_text(json.dumps({"agents": [agent("a", 10000.0, 0), agent("b", 10000.0, 0)]}))
     (row,) = ResultsStore(tmp_path).list_runs()
@@ -204,3 +204,15 @@ def test_research_serves_either_analyst(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_runs_carry_plain_names_beside_the_recorded_ones(server, tmp_path):
+    run = json.loads(get(f"{server}/api/runs/demo-run")[2])
+    assert run["title"] == "Demo run" and run["description"] is None
+    labels = {a["name"]: a["label"] for a in run["agents"]}
+    assert labels["BuyAndHold"] == "Buy and hold" and labels["Swarm(equal)"] == "Swarm · equal split"
+    assert run["best"]["label"] == labels[run["best"]["name"]]
+    i = next(a["index"] for a in run["agents"] if a["name"] == "Swarm(equal)")
+    agent = json.loads(get(f"{server}/api/runs/demo-run/agents/{i}")[2])
+    assert agent["label"] == "Swarm · equal split" and agent["name"] == "Swarm(equal)"
+    assert agent["specialist_labels"]["MACDTrend"] == "MACD trend"

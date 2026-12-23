@@ -62,7 +62,7 @@ export function SeriesPicker(props: Props) {
               onClick={() => props.onToggle(a.index)}
             >
               <span className="line-key" style={keyStyle(on ? seriesColor(slot) : "var(--muted-mark)")} />
-              <span className="chip-label">{a.name}</span>
+              <span className="chip-label">{a.label}</span>
             </button>
           );
         })}

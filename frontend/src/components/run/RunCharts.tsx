@@ -56,7 +56,7 @@ export function RunCharts({ run }: { run: RunSummary }) {
   const series = useMemo<TooltipSeries[]>(() => {
     const out: TooltipSeries[] = ranked
       .filter((a) => selection.has(a.index))
-      .map((a) => ({ key: keyOf(a.index), name: a.name, color: seriesColor(selection.get(a.index) ?? 0) }));
+      .map((a) => ({ key: keyOf(a.index), name: a.label, color: seriesColor(selection.get(a.index) ?? 0) }));
     if (hasBenchmark && showBenchmark) out.push({ key: BENCH, name: "Benchmark", color: "var(--benchmark)", dashed: true });
     return out;
   }, [ranked, selection, hasBenchmark, showBenchmark]);

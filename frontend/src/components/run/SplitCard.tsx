@@ -8,7 +8,8 @@ export function SplitCard({ run }: { run: RunSummary }) {
   if (!seg?.in_sample || !seg.out_of_sample) return null;
   const ins = seg.in_sample;
   const out = seg.out_of_sample;
-  const names = run.agents.map((a) => a.name);
+  const names = run.agents.map((a) => a.name); // the segments are keyed by recorded name
+  const labels = new Map(run.agents.map((a) => [a.name, a.label]));
   const sharpe = (n: string) => out.agents[n]?.sharpe ?? -Infinity;
   const ranked = [...names].sort((a, b) => sharpe(b) - sharpe(a));
   const cells = (m: Metrics | null | undefined) => (
@@ -41,7 +42,7 @@ export function SplitCard({ run }: { run: RunSummary }) {
           <tbody>
             {ranked.map((n) => (
               <tr key={n}>
-                <th scope="row" className="left sticky-col" style={{ fontWeight: "inherit" }}>{n}</th>
+                <th scope="row" className="left sticky-col" style={{ fontWeight: "inherit" }}>{labels.get(n) ?? n}</th>
                 {cells(ins.agents[n])}
                 {cells(out.agents[n])}
               </tr>

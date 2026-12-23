@@ -28,7 +28,7 @@ export function RunKpis({ run }: { run: RunSummary }) {
         label="Leading agent"
         value={fmtPct(best?.metrics.total_return)}
         tone={tone(best?.metrics.total_return)}
-        note={best ? `${best.name} · Sharpe ${fmtNum(best.metrics.sharpe)}` : "no agent has traded yet"}
+        note={best ? `${best.label} · Sharpe ${fmtNum(best.metrics.sharpe)}` : "no agent has traded yet"}
       />
       <StatTile
         label="Best Sharpe"
@@ -36,7 +36,7 @@ export function RunKpis({ run }: { run: RunSummary }) {
         note={
           tooShortToAnnualise(run.start_time, run.end_time)
             ? `Yearly figures (Sharpe, CAGR) appear once the run covers ${MIN_ANNUALISE_DAYS} days`
-            : bestSharpe ? `${bestSharpe.name} · ${fmtPct(bestSharpe.metrics.total_return)}` : "—"
+            : bestSharpe ? `${bestSharpe.label} · ${fmtPct(bestSharpe.metrics.total_return)}` : "—"
         }
       />
       <StatTile

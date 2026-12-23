@@ -21,7 +21,6 @@ const STATUS: Record<LiveState, { label: string; hint: string }> = {
 };
 
 const runPath = (run: RunHeader) => `/runs/${encodeURIComponent(run.id)}`;
-const sessionName = (run: RunHeader) => run.live?.name ?? run.id.replace(/^live-/, "");
 const traded = (run: RunHeader) => (run.best?.n_trades ?? 1) > 0; // older servers don't send n_trades
 
 export function RunsPage() {
@@ -90,7 +89,7 @@ function LiveOverview({ runs, now }: { runs: RunHeader[]; now: number }) {
           label="Best live agent"
           value={fmtPct(top?.best?.total_return ?? null)}
           tone={tone(top?.best?.total_return ?? null)}
-          note={top?.best ? `${top.best.name} in ${sessionName(top)}` : "no agent has traded yet"}
+          note={top?.best ? `${top.best.label}, in ${top.title}` : "no agent has traded yet"}
         />
         <StatTile
           label="Beating their benchmark"
@@ -127,7 +126,7 @@ function ProblemsCallout({ runs, now }: { runs: RunHeader[]; now: number }) {
             const msg = r.live?.message?.trim();
             return (
               <li key={r.id}>
-                <Link to={runPath(r)}>{sessionName(r)}</Link>:{" "}
+                <Link to={runPath(r)}>{r.title}</Link>:{" "}
                 {state === "error"
                   ? `reported an error${msg ? ` (${msg})` : ""}.`
                   : `no update for ${r.live?.updated_at ? fmtSpan(now - r.live.updated_at) : "a while"}; the live runner has probably stopped.`}
@@ -157,7 +156,8 @@ function SessionRow({ run, state, now }: { run: RunHeader; state: LiveState; now
           {STATUS[state].label}
         </span>
         <span className="session-name">
-          <strong>{sessionName(run)}</strong>
+          <strong>{run.title}</strong>
+          {run.description && <span className="session-about">{run.description}</span>}
           <span className="muted" title={run.symbols?.join(", ")}>
             {fmtSymbols(run.symbols)}{interval ? ` · ${interval} bars` : ""} · {fmtInt(run.n_agents)} agents
           </span>
@@ -167,7 +167,7 @@ function SessionRow({ run, state, now }: { run: RunHeader; state: LiveState; now
           {best ? (
             <>
               <span className={`session-value ${tone(ret)}`}>{fmtPct(ret)}</span>
-              <span className="muted session-agent" title={best.name}>{best.name}</span>
+              <span className="muted session-agent" title={best.name}>{best.label}</span>
             </>
           ) : (
             <span className="muted">no trades yet</span>
@@ -214,9 +214,10 @@ function BacktestCard({ run }: { run: RunHeader }) {
   return (
     <Link to={runPath(run)} className="card run-card">
       <div className="run-card-title">
-        <span>{run.id}</span>
+        <span>{run.title}</span>
         <ChevronRight size={18} aria-hidden="true" />
       </div>
+      {run.description && <p className="run-about">{run.description}</p>}
       <div className="run-meta">
         <span>{fmtPeriod(run.start_time, run.end_time)}</span>
         <span title={run.symbols?.join(", ")}>{fmtSymbols(run.symbols)}</span>
@@ -226,7 +227,7 @@ function BacktestCard({ run }: { run: RunHeader }) {
         <div>
           <div className="label">Leading agent</div>
           <div className={`value ${tone(ret)}`}>{fmtPct(ret)}</div>
-          <div className="name" title={best?.name}>{best?.name ?? "no trades"}</div>
+          <div className="name" title={best?.name}>{best?.label ?? "no trades"}</div>
         </div>
         <div>
           <div className="label">Benchmark</div>

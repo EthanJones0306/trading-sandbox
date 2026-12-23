@@ -38,20 +38,21 @@ function AgentView({ runId, agent, run }: { runId: string; agent: AgentDetail; r
         <nav className="crumbs" aria-label="Breadcrumb">
           <Link to="/">Overview</Link>
           <span aria-hidden="true">/</span>
-          <Link to={`/runs/${encodeURIComponent(runId)}`}>{runId}</Link>
+          <Link to={`/runs/${encodeURIComponent(runId)}`}>{run?.title ?? runId}</Link>
           <span aria-hidden="true">/</span>
-          <span aria-current="page">Agent {agent.index}</span>
+          <span aria-current="page">{agent.label}</span>
         </nav>
         <h1 className="page-title">
-          {agent.name}
+          {agent.label}
           <KindBadge kind={agent.kind} />
           <IssueBadge errors={agent.errors.length} rejections={agent.rejections_total} />
         </h1>
+        <p className="muted small">Recorded as <code>{agent.name}</code></p>
       </div>
       <MetricTiles metrics={agent.metrics} benchmark={run?.benchmark ?? null} fundingPaid={agent.extra.funding_paid} />
-      <AgentCurves name={agent.name} curve={agent.equity_curve} benchmark={run?.benchmark_curve ?? null} />
+      <AgentCurves name={agent.label} curve={agent.equity_curve} benchmark={run?.benchmark_curve ?? null} />
       <ProblemsCard rejections={agent.rejections} total={agent.rejections_total} errors={agent.errors} />
-      {agent.kind === "swarm" && <SwarmSection extra={extra} endTime={endTime} />}
+      {agent.kind === "swarm" && <SwarmSection extra={extra} endTime={endTime} labels={agent.specialist_labels} />}
       {agent.kind === "llm" && <LlmSection extra={extra} symbols={run?.symbols ?? []} endTime={endTime} />}
       <SettingsCard extra={extra} />
       {extra.decision_log && <DecisionLog log={extra.decision_log} />}

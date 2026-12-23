@@ -61,6 +61,9 @@ export interface LiveInfo {
 
 export interface RunHeader {
   id: string;
+  /** Plain-English title and one-line description (sandbox/names.py). */
+  title: string;
+  description: string | null;
   file_size: number;
   modified: string;
   symbols: string[] | null;
@@ -76,7 +79,7 @@ export interface RunHeader {
   benchmark_return: number | null;
   benchmark_symbol?: string | null; // e.g. "SPY"; null/absent = equal-weight hold of all symbols
   /** The agent with the highest equity among those that have traded (any agent if none has). */
-  best: { name: string; total_return: number | null; n_trades?: number | null } | null;
+  best: { name: string; label: string; total_return: number | null; n_trades?: number | null } | null;
 }
 
 export type AgentKind = "strategy" | "swarm" | "llm";
@@ -361,7 +364,10 @@ export interface AgentExtra extends Partial<LlmUsage> {
 
 export interface AgentSummary {
   index: number;
+  /** As recorded in the results file, e.g. "DualMomentum(top_k=3)". */
   name: string;
+  /** The same in plain English, for display. */
+  label: string;
   kind: AgentKind;
   metrics: Metrics;
   equity_curve: Curve;
@@ -420,7 +426,10 @@ export interface Rejection {
 
 export interface AgentDetail {
   index: number;
+  /** As recorded in the results file, e.g. "DualMomentum(top_k=3)". */
   name: string;
+  /** The same in plain English, for display. */
+  label: string;
   kind: AgentKind;
   metrics: Metrics;
   equity_curve: Curve;
@@ -432,6 +441,8 @@ export interface AgentDetail {
   rejections_total: number;
   errors: string[];
   extra: AgentExtra;
+  /** Plain names of a swarm's specialists, by recorded name. */
+  specialist_labels: Record<string, string>;
 }
 
 /** A failed request. `unreachable` means the API itself is not answering (not started, or a proxy error). */

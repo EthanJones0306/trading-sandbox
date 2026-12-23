@@ -211,8 +211,8 @@ them to `trading-sandbox:local` there.)
 
 To update only the dashboard, build the image under its own tag, change the dashboard's `image:` line
 in the override, and run `docker compose up -d --no-deps dashboard`. The other services keep running,
-so no live history is replayed. Since 23 December 2026 the dashboard runs `trading-sandbox:analyst-switch`,
-which added the Research page's switch between the free model and Claude.
+so no live history is replayed. Since 23 December 2026 the dashboard runs `trading-sandbox:plain-names`,
+which has the Research page's switch between the free model and Claude, and plain-English names for runs and agents.
 
 **Starting the Claude shadow trial** ([claude-trial.md](claude-trial.md)): deploy an image that has
 `sandbox/research/trial.py` and copy the updated `docker-compose.yml` to the server. Then add

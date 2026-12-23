@@ -599,11 +599,10 @@ tr.flagged td.sticky-col {
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: 340px;
+  max-width: 460px;
 }
 .agent-cell a {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal; /* names say what the agent does: wrap them, never cut them off */
   font-weight: 500;
 }
 .rank {
@@ -1611,8 +1610,8 @@ tr.clickable:hover {
 }
 .session-row {
   display: grid;
-  grid-template-columns: 128px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 18px;
-  align-items: center;
+  grid-template-columns: 84px minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 18px;
+  align-items: start;
   gap: 16px;
   padding: 14px 18px;
   color: inherit;
@@ -1646,8 +1645,7 @@ tr.clickable:hover {
   font-size: 14.5px;
   overflow-wrap: anywhere;
 }
-.session-name .muted,
-.session-agent {
+.session-name .muted {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1659,18 +1657,35 @@ tr.clickable:hover {
 }
 .session-chevron {
   color: var(--text-muted);
+  align-self: center;
 }
 .session-status {
-  display: inline-flex !important;
+  white-space: nowrap;
+}
+/* More specific than `.session-row > span`, which would otherwise set a grid with a 2px gap. */
+.session-row > .session-status {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
+  color: var(--text-secondary);
+}
+.state-stale > .session-status,
+.state-error > .session-status {
+  color: var(--text-primary);
   font-weight: 600;
-  white-space: nowrap;
+}
+.session-row .session-about {
+  color: var(--text-secondary);
+}
+.run-about {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
 }
 .status-dot {
   flex: none;
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--muted-mark);
 }
