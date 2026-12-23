@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api, type ResearchPrediction, type ResearchRun, type ResearchStats } from "../api";
 import { Card } from "../components/Card";
 import { EmptyState, ErrorState, Loading } from "../components/States";
@@ -8,17 +9,23 @@ import { useAsync } from "../hooks/useAsync";
 import { useNow, usePolling } from "../hooks/usePolling";
 import { fmtDateTime, fmtInt, fmtPct, tone } from "../lib/format";
 import { fmtRelative, fmtSpan } from "../lib/live";
+import { ANALYSTS, analystFrom, type Analyst } from "../lib/research";
 
 const REFRESH_MS = 60_000;
 const OVERDUE_MS = 13 * 3_600_000; // runs are every 6 hours: two missed runs and an hour's grace
 const REGIME_TEXT: Record<string, string> = { risk_on: "Risk-on", neutral: "Neutral", risk_off: "Risk-off" };
 
-/** The news research analyst: its latest view, every prediction, and how well they scored. */
+/** The news research analysts: the free model or Claude, switched by ?analyst= in the page address. */
 export function ResearchPage() {
-  const { data, error, loading, reload, refresh } = useAsync((signal) => api.research(signal), []);
-  usePolling(refresh, REFRESH_MS, !error);
-  const now = useNow(REFRESH_MS);
-  const missing = error instanceof ApiError && error.status === 404;
+  const [params, setParams] = useSearchParams();
+  const analyst = analystFrom(params.get("analyst"));
+  const show = (next: Analyst) =>
+    setParams((prev) => {
+      const p = new URLSearchParams(prev);
+      if (next === "free") p.delete("analyst");
+      else p.set("analyst", next);
+      return p;
+    }, { replace: true });
 
   return (
     <>
@@ -26,11 +33,46 @@ export function ResearchPage() {
         <h1>Research analyst</h1>
         <p className="secondary">
           An AI reads crypto and stock-market news, exchange announcements, sentiment, funding and flows every 6
-          hours and writes predictions on coins and US stocks. The news_trader agent trades them, and every
-          prediction is graded when its horizon ends.
+          hours and writes predictions on coins and US stocks. Every prediction is graded when its horizon ends.{" "}
+          {analyst === "free" ? "The news_trader agent trades the free model's predictions." :
+            "Claude reads the same briefings as the free model, as a trial."}
         </p>
+        <div className="analyst-switch" role="group" aria-label="Whose research to show">
+          {ANALYSTS.map(({ key, label }) => (
+            <button key={key} type="button" className={`btn${analyst === key ? " active" : ""}`}
+              aria-pressed={analyst === key} onClick={() => show(key)}>{label}</button>
+          ))}
+        </div>
       </div>
-      {missing ? (
+      {analyst === "claude" && (
+        <p className="secondary small">
+          Nothing trades on Claude&apos;s predictions. Its record starts later than the free model&apos;s, so
+          don&apos;t compare the two sets of totals directly: the trial compares only the runs where both answered.
+        </p>
+      )}
+      {/* The key starts afresh on a switch, so one model's numbers never show under the other's name. */}
+      <Record key={analyst} analyst={analyst} />
+    </>
+  );
+}
+
+/** One analyst's latest view, predictions and scores. */
+function Record({ analyst }: { analyst: Analyst }) {
+  const { data, error, loading, reload, refresh } = useAsync((signal) => api.research(analyst, signal), [analyst]);
+  const missing = error instanceof ApiError && error.status === 404;
+  usePolling(refresh, REFRESH_MS, !error || missing); // keep looking: the first run may land while the page is open
+  const now = useNow(REFRESH_MS);
+
+  return (
+    <>
+      {missing && analyst === "claude" ? (
+        <EmptyState title="No Claude runs yet">
+          <p>
+            Claude answers right after each successful free-model run, every 6 hours. Its first predictions appear
+            here after its first run.
+          </p>
+        </EmptyState>
+      ) : missing ? (
         <EmptyState title="No research yet">
           <p>
             The analyst hasn&apos;t written a report yet. It runs every 6 hours as the <code>research</code> service, and
@@ -59,7 +101,7 @@ export function ResearchPage() {
               note="per prediction, signed by direction"
             />
           </div>
-          {data.recent_runs[0] && <LatestRun run={data.recent_runs[0]} now={now} />}
+          {data.recent_runs[0] && <LatestRun run={data.recent_runs[0]} now={now} analyst={analyst} />}
           <Calibration buckets={data.by_conviction} graded={data.overall.n} />
           <Predictions rows={data.rows} now={now} />
         </div>
@@ -68,7 +110,7 @@ export function ResearchPage() {
   );
 }
 
-function LatestRun({ run, now }: { run: ResearchRun; now: number }) {
+function LatestRun({ run, now, analyst }: { run: ResearchRun; now: number; analyst: Analyst }) {
   const failed = Object.entries(run.source_errors ?? {});
   return (
     <Card
@@ -80,8 +122,10 @@ function LatestRun({ run, now }: { run: ResearchRun; now: number }) {
         {now - run.time > OVERDUE_MS && (
           <div className="callout warning" role="alert">
             <div>
-              <strong>No research run for {fmtSpan(now - run.time)}.</strong> Runs are due every 6 hours, so the
-              research service has stopped or is failing. Check <code>docker compose logs research</code>.
+              <strong>No {analyst === "claude" ? "Claude" : "research"} run for {fmtSpan(now - run.time)}.</strong>{" "}
+              Runs are due every 6 hours, so the research service has stopped or is failing
+              {analyst === "claude" && ", or Claude is being skipped (no API key, or the free model failed first)"}.
+              Check <code>docker compose logs research</code>.
             </div>
           </div>
         )}

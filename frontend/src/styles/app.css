@@ -402,6 +402,23 @@ main.container > * {
   display: grid;
   gap: 10px;
 }
+.analyst-switch {
+  display: flex;
+}
+.analyst-switch .btn {
+  min-height: 38px;
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+.analyst-switch .btn + .btn {
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  margin-left: -1px;
+}
+.analyst-switch .btn.active {
+  position: relative; /* keeps the active border above its neighbour's */
+  background: var(--accent-wash);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
 .page-title {
   display: flex;
   align-items: center;

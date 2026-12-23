@@ -175,3 +175,32 @@ def test_best_agent_ignores_agents_that_never_traded(tmp_path):
     (tmp_path / "r.json").write_text(json.dumps({"agents": [agent("a", 10000.0, 0), agent("b", 10000.0, 0)]}))
     (row,) = ResultsStore(tmp_path).list_runs()
     assert row["best"]["name"] == "a"
+
+
+def test_research_serves_either_analyst(tmp_path):
+    results = tmp_path / "results"
+    results.mkdir()
+    (results / "research-scorecard.json").write_text(json.dumps({"rows": [{"id": "free"}]}))
+    server = make_server(results, port=0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}/api/research"
+
+    def get(query=""):
+        with urllib.request.urlopen(base + query, timeout=5) as r:
+            return json.loads(r.read())["rows"][0]["id"]
+
+    def status(query):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            get(query)
+        return e.value.code
+
+    try:
+        assert get() == get("?analyst=free") == "free"
+        assert status("?analyst=claude") == 404  # no Claude run yet: never fall back to the free model's record
+        (results / "research-shadow-scorecard.json").write_text(json.dumps({"rows": [{"id": "claude"}]}))
+        assert get("?analyst=claude") == "claude"
+        assert get() == "free"
+        assert status("?analyst=../secrets") == 400
+    finally:
+        server.shutdown()
+        server.server_close()

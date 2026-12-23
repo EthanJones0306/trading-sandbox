@@ -333,7 +333,8 @@ docker compose exec live python -m sandbox live start news --symbols BTCUSDT ETH
 
 **Why it can't be backtested:** an LLM reading old news already knows what happened next, and free news archives
 aren't point-in-time. Its record only means something going forward. The dashboard's **Research** page shows the
-latest view, the briefing it read, every prediction and the calibration table.
+latest view, the briefing it read, every prediction and the calibration table, with a switch between the free
+model and Claude (see below).
 
 **Cost:** about 4 LLM calls a day of roughly 4,000 tokens each, well inside Groq's free tier.
 

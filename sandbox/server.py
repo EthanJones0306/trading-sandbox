@@ -7,7 +7,8 @@ results files in `results/`:
   GET /api/runs/<id>                    one run: metrics, downsampled curves, agent extras
   GET /api/runs/<id>/agents/<n>         one agent in detail: fills (paged), rejections, errors
   GET /api/explain?spec=<agent spec>    a plain-English overview of a strategy spec
-  GET /api/research                     the research analyst's scorecard (research-scorecard.json)
+  GET /api/research?analyst=<who>       a research analyst's scorecard: free (default) or claude, the
+                                        shadow trial (research-scorecard.json, research-shadow-scorecard.json)
   GET /api/polymarket                   Polymarket paper bets and backtest (polymarket-scorecard.json)
   GET /api/mytrades                     your own paper trades, open ones marked to live prices
   POST /api/mytrades                    log one: {"action": "open", "symbol", "side", "amount", "note",
@@ -111,9 +112,17 @@ class ResultsStore:
             raise BadRequest(f"{name} is not in the expected format")
         return data
 
-    def research(self) -> dict:
-        """The research scorecard written by `python -m sandbox research`, or NotFound if there is none."""
-        return self._scorecard("research-scorecard.json", "rows", "python -m sandbox research once")
+    def research(self, analyst: str = "free") -> dict:
+        """The research scorecard written by `python -m sandbox research`, or NotFound if there is none.
+
+        `analyst` is "free" (the baseline the news traders use) or "claude" (the shadow trial).
+        """
+        if analyst == "free":
+            return self._scorecard("research-scorecard.json", "rows", "python -m sandbox research once")
+        if analyst == "claude":
+            return self._scorecard("research-shadow-scorecard.json", "rows",
+                                   "python -m sandbox research once --shadow-provider anthropic")
+        raise BadRequest("analyst must be free or claude")
 
     def polymarket(self) -> dict:
         """The Polymarket scorecard written by `python -m sandbox polymarket`, or NotFound."""
@@ -287,7 +296,7 @@ def make_handler(store: ResultsStore, dist_dir: Path = DIST_DIR, manual_ledger: 
                 if path == "/api/runs":
                     return self._json(store.list_runs())
                 if path == "/api/research":
-                    return self._json(store.research())
+                    return self._json(store.research(parse_qs(url.query).get("analyst", ["free"])[0]))
                 if path == "/api/polymarket":
                     return self._json(store.polymarket())
                 if path == "/api/mytrades":

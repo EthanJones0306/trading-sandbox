@@ -1,4 +1,5 @@
 import { maskShortAgent, maskShortRun } from "./lib/metrics";
+import type { Analyst } from "./lib/research";
 // Typed client for the read-only sandbox API (sandbox/server.py).
 
 /** [time (ms epoch, bar open), equity] pairs, in time order. */
@@ -119,7 +120,7 @@ export interface ProviderUsage {
 
 export type Weights = Record<string, number>;
 
-/** The research analyst's scorecard (GET /api/research). */
+/** A research analyst's scorecard (GET /api/research?analyst=free|claude). */
 export interface ResearchStats {
   n: number;
   hit_rate: number | null;
@@ -494,7 +495,8 @@ export const api = {
     return pending;
   },
 
-  research: (signal?: AbortSignal) => getJson<ResearchScorecard>("/api/research", signal),
+  research: (analyst: Analyst, signal?: AbortSignal) =>
+    getJson<ResearchScorecard>(`/api/research?analyst=${analyst}`, signal),
   polymarket: (signal?: AbortSignal) => getJson<PolymarketScorecard>("/api/polymarket", signal),
   myTrades: (signal?: AbortSignal) => getJson<MyTradesBook>("/api/mytrades", signal),
   openTrade: (t: { symbol: string; side: string; amount: number; note: string; stop?: number; target?: number }) =>

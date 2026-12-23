@@ -206,8 +206,13 @@ docker buildx build --platform linux/amd64 -t trading-sandbox:local --load .
 docker save trading-sandbox:local | gzip | ssh azureuser@<vm-ip> 'gunzip | docker load'
 ssh azureuser@<vm-ip> 'cd ~/trading_sandbox && docker compose up -d'
 ```
-(Services pinned to `running-nov16` in `docker-compose.override.yml` won't pick it up until
-you change them to `trading-sandbox:local` there.)
+(Services pinned to another tag in `docker-compose.override.yml` won't pick it up until you change
+them to `trading-sandbox:local` there.)
+
+To update only the dashboard, build the image under its own tag, change the dashboard's `image:` line
+in the override, and run `docker compose up -d --no-deps dashboard`. The other services keep running,
+so no live history is replayed. Since 23 December 2026 the dashboard runs `trading-sandbox:analyst-switch`,
+which added the Research page's switch between the free model and Claude.
 
 **Starting the Claude shadow trial** ([claude-trial.md](claude-trial.md)): deploy an image that has
 `sandbox/research/trial.py` and copy the updated `docker-compose.yml` to the server. Then add

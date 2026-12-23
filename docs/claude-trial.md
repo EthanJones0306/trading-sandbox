@@ -1,7 +1,6 @@
 # The Claude shadow trial: does a paid model make better market calls?
 
-**Status: built, waiting to start.** The trial begins on the first run after an Anthropic API key
-is added on the server. This page records the question, the design and the rule for deciding
+**Status: deployed; first paired run due on 22 December 2026 at about 10:01 UTC.** This page records the question, the design and the rule for deciding
 the result, all written down *before* any results exist. Results go in the
 [Results](#results) section as they arrive.
 
@@ -20,6 +19,20 @@ almost certainly *write* better analysis. The real question is narrower and hard
 Better writing doesn't answer that. Short-term price moves are mostly noise, and the news in the
 briefing is public: the market may already have priced it in. A smarter reader of the same
 headlines may have no edge at all. Running both side by side is the only way to find out.
+
+## Hypothesis
+
+Written on 22 December 2026, before the first paired run:
+
+> **Claude will do better.** Over the same runs, Claude Opus 5.5's predictions will have a higher
+> average result than the free model's.
+
+The free model sets a high bar. On the same day its record stood at 242 graded predictions, a 63%
+hit rate and an average result of +4.27%. Many of those predictions overlap in time, so part of that
+may be one favourable stretch of market. They were all made before the trial and don't count in it.
+
+The hypothesis is supported only if the verdict below is "Claude ahead". "No clear difference" or
+"baseline ahead" means it was not, and this page will say so.
 
 ## Design
 
@@ -144,6 +157,10 @@ That writes `results/research-trial.json`, with every figure above. It's also up
 automatically after each run. Locally, `python -m sandbox research once --shadow-provider anthropic`
 runs one paired run (it spends about $0.07).
 
+To read Claude's predictions, open the dashboard's **Research** page and switch from "Free model" to
+"Claude". The totals there cover each model's whole record, which start at different times, so they
+don't decide the trial. Only the paired comparison above does.
+
 Files the trial writes:
 
 | File | What it holds |
@@ -154,7 +171,7 @@ Files the trial writes:
 
 ## Results
 
-*No results yet. The trial starts on the first run after the key is added.*
+*No results yet.*
 
 | | |
 |---|---|
@@ -171,3 +188,5 @@ Files the trial writes:
 
 - **16 December 2026:** trial designed, built and tested; decision rule written down. Waiting for
   the API key.
+- **22 December 2026:** deployed to the server, API key added and tested with one call that isn't part
+  of the trial. Hypothesis written down before the first paired run.
