@@ -2,7 +2,7 @@
 
 After every successful run of the normal (baseline) analyst, a second "shadow" analyst, Claude
 by default, reads the same market data and headlines and answers the same question. Its answers
-go to their own append-only journal. Nothing trades on them: the news traders only ever read the
+go to their own append-only journal. The free model's news traders only ever read the
 baseline journal, so the trial cannot change any live result.
 
 Both journals are graded by the same scorekeeper, and `compare` pairs them run by run. Pairing

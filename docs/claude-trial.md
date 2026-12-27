@@ -42,7 +42,9 @@ The hypothesis is supported only if the verdict below is "Claude ahead". "No cle
  one briefing ─────────┤                                         ▼
  (same prices, news)   │                                    scorekeeper ──► trial report
                        └──► shadow analyst (Claude) ─────► shadow-journal.jsonl ──▲
-                                                           (nothing trades on it)
+                                                                 │
+                                                                 └──► Claude's own paper accounts
+                                                                      (since 26 December 2026)
 ```
 
 1. **Same briefing.** Each run collects the market data and news once. The baseline analyst
@@ -52,8 +54,8 @@ The hypothesis is supported only if the verdict below is "Claude ahead". "No cle
    always has been. That section of the briefing is the only part that can differ.
 3. **Separate, append-only journal.** Claude's answers go to `data/research/shadow-journal.jsonl`,
    written once at the prices of that moment and never edited, like the main journal.
-4. **No trading.** The news traders only read the main journal. The trial cannot change any live
-   session's results, and it isn't affected by replays (live sessions never call the analyst).
+4. **Separate accounts.** The free model's news traders only read the main journal. The trial cannot
+   change any of their results, and it isn't affected by replays (live sessions never call the analyst).
 5. **Same grading.** Both journals are graded by the same scorekeeper: the move from the price at
    prediction time to the price when the horizon ends, signed by direction. A call counts as a hit
    when it beats a 0.3% round trip in fees and slippage.
@@ -113,6 +115,45 @@ detect large differences, which are unlikely here.
 - **reliability:** how often Claude's call failed;
 - **cost:** real tokens and dollars, from the API's usage counts.
 
+## Claude's paper accounts
+
+Added on 26 December 2026, after the trial began. At first nothing traded on Claude's predictions.
+Now two paper accounts do, so you can watch what following Claude would have earned. **They play no
+part in the verdict:** the measure and the 120-run rule above are unchanged, and Claude is never shown
+the accounts' results.
+
+| Session | Trades | Agents |
+|---|---|---|
+| `claude-crypto` | The same 10 coins as the free model's `news` session, on hourly bars | Long and short, long only, and buy and hold |
+| `claude-stocks` | The same 8 tickers as the free model's `stocks` session, on daily bars | Long and short, and buy and hold |
+
+Each agent starts with $10,000 of paper money and pays the same fees (0.10%) and slippage (0.05%) as the
+free model's. The trading settings are the same too: only conviction 5 or higher is traded, a 10/10 call
+gets 30% of the account, and a call is dropped if the price moves 8% against it.
+
+Three things to know before comparing them with the free model's accounts:
+
+- **Different start dates.** The free model's accounts opened in November 2026. Compare returns only
+  from 26 December 2026 onwards.
+- **Claude trades less.** About half of its first 29 predictions had conviction 4, below the limit. The
+  limit stays the same for both models, because loosening it for one would favour it.
+- **One rule differs for now.** Claude's accounts act on a call once it has been written. The free model's
+  still run older code that, when it replays history, can act on a call from when its run started, a few
+  minutes earlier ([known issues](azure-deployment.md#7-known-issues)).
+
+They run in their own service, `live-claude`, with their own session folder and candle database. To create them:
+
+```bash
+docker compose run --rm live-claude python -m sandbox live start claude-crypto \
+    --symbols BTCUSDT ETHUSDT SOLUSDT XRPUSDT BNBUSDT DOGEUSDT HYPEUSDT ADAUSDT LINKUSDT SUIUSDT \
+    --agents news_trader news_trader:allow_short=0 buy_and_hold \
+    --db /app/data/market-claude.db --live-dir /app/data/live-claude --results /app/results
+docker compose run --rm live-claude python -m sandbox live start claude-stocks --source tiingo \
+    --symbols SPY QQQ NVDA AAPL MSFT TSLA COIN MSTR --agents news_trader buy_and_hold \
+    --db /app/data/market-claude.db --live-dir /app/data/live-claude --results /app/results
+docker compose up -d --no-deps live-claude
+```
+
 ## Limits, stated up front
 
 - **Runs aren't fully independent.** Runs 6 hours apart see similar news and overlapping price moves,
@@ -126,7 +167,7 @@ detect large differences, which are unlikely here.
   choice between the two setups.
 - **No lookahead.** Claude's training data ends in June 2026, and every briefing in the trial is
   from December 2026 or later, so it can't know what happened next. The same is true of the baseline.
-- **Paper results.** Grading uses real prices, but no trades are placed. Real execution would cost
+- **Paper results.** Grading uses real prices, but no real trades are placed. Real execution would cost
   more at the margins.
 
 ## Running it
@@ -190,3 +231,5 @@ Files the trial writes:
   the API key.
 - **22 December 2026:** deployed to the server, API key added and tested with one call that isn't part
   of the trial. Hypothesis written down before the first paired run.
+- **26 December 2026:** Claude given its own paper accounts, after 18 of its runs and with none of its
+  predictions graded yet. The decision rule is unchanged.

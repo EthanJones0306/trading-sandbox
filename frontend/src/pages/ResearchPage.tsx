@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, type ResearchPrediction, type ResearchRun, type ResearchStats } from "../api";
 import { Card } from "../components/Card";
 import { EmptyState, ErrorState, Loading } from "../components/States";
@@ -46,7 +46,9 @@ export function ResearchPage() {
       </div>
       {analyst === "claude" && (
         <p className="secondary small">
-          Nothing trades on Claude&apos;s predictions. Its record starts later than the free model&apos;s, so
+          Claude&apos;s predictions are traded with paper money in two accounts of its own, for crypto and US
+          stocks: see the <Link to="/">Overview</Link>. They act only on conviction 5 or higher, the same rule as the
+          free model&apos;s accounts. Claude&apos;s record starts later than the free model&apos;s, so
           don&apos;t compare the two sets of totals directly: the trial compares only the runs where both answered.
         </p>
       )}

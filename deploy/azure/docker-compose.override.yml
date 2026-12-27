@@ -2,11 +2,15 @@
 # 1 GiB VM (the frontend build would run it out of memory).
 services:
   dashboard:
-    image: trading-sandbox:plain-names
+    image: trading-sandbox:claude-accounts
     pull_policy: never
     build: !reset null
   live:
     image: trading-sandbox:running-nov16
+    pull_policy: never
+    build: !reset null
+  live-claude:
+    image: trading-sandbox:claude-accounts
     pull_policy: never
     build: !reset null
   polymarket:

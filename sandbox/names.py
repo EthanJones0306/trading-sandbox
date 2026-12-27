@@ -14,11 +14,14 @@ from sandbox.agents.catalog import OVERVIEWS
 
 # Run file name -> (title, one-line description). A run missing here gets a tidied file name.
 RUNS: dict[str, tuple[str, str]] = {
-    "live-news": ("Crypto news trading", "Trades an AI analyst's news predictions on 10 large coins"),
+    "live-news": ("Crypto news trading", "Trades the free AI model's news predictions on 10 large coins"),
+    "live-claude-crypto": ("Claude: crypto news trading", "Trades Claude's own predictions on the same 10 large coins"),
+    "live-claude-stocks": ("Claude: US stock news trading",
+                           "Trades Claude's own predictions on 6 US stocks and 2 index funds"),
     "live-main": ("Crypto strategies and swarms",
                   "Trend and momentum rules against teams of strategies, on Bitcoin, Ethereum and Solana"),
     "live-stocks": ("US stocks: news, trend and momentum",
-                    "The AI analyst's stock predictions against simple rules, on 6 US stocks and 2 index funds"),
+                    "The free AI model's stock predictions against simple rules, on 6 US stocks and 2 index funds"),
     "etf-leverage-hold-sso": ("Holding SSO, a 2x S&P 500 fund", "Buy and hold a ready-made leveraged fund"),
     "etf-leverage-hold-upro": ("Holding UPRO, a 3x S&P 500 fund", "Buy and hold a ready-made leveraged fund"),
     "etf-leverage-hold-qld": ("Holding QLD, a 2x Nasdaq-100 fund", "Buy and hold a ready-made leveraged fund"),

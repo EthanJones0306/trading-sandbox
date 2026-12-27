@@ -40,7 +40,7 @@ Tests never touch the network. Keep it that way: inject fetchers/clocks (see `ru
 | `sandbox/replay.py` | The engine loop (`Simulation`): steps every agent bar by bar, funding, financing |
 | `sandbox/agents/` | Strategies; `__init__.py` has `REGISTRY` + `make_agent("key:param=v")`; `catalog.py` has the dashboard's plain-English overviews |
 | `sandbox/portfolio/`, `sandbox/swarm/` | Weight-strategy pipeline, risk overlays, leverage; swarms and allocators |
-| `sandbox/live/` | Live sessions (`session.py`), runner loop (`runner.py`), configs in `data/live/*.json` |
+| `sandbox/live/` | Live sessions (`session.py`), runner loop (`runner.py`), configs in `data/live/*.json`. Claude's paper accounts: `data/live-claude/`, run by the `live-claude` service with `SANDBOX_RESEARCH_JOURNAL` set to its journal |
 | `sandbox/news/`, `sandbox/research/` | Research analyst (LLM, every 6 h), journal, scorekeeper; `trial.py` is the Claude shadow trial (its decision rule is fixed: don't change it mid-trial) |
 | `sandbox/polymarket/` | Polymarket paper betting: markets, volatility pricing, book, backtest |
 | `sandbox/manual/` | "Ethan's trades": the owner's own paper trades |
@@ -88,7 +88,7 @@ Leave cash for fees and slippage: a buy covered less than 90% by cash is rejecte
 
 ## Production: the stack runs on an Azure VM, not this Mac
 
-Since 7 Dec 2026 the four services (`live`, `research`, `polymarket`, `dashboard`) run on an Azure
+Since 7 Dec 2026 the services (`live`, `research`, `polymarket`, `dashboard`, and since 26 Dec `live-claude`) run on an Azure
 VM (`tsandbox`). Full guide: `docs/azure-deployment.md`; connection details: `CLAUDE.local.md`.
 
 - **Never run `docker compose up` (or `sandbox live run`) on the Mac** while the VM is running.

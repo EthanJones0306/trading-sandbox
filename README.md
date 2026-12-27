@@ -341,8 +341,8 @@ model and Claude (see below).
 ### The Claude shadow trial
 
 Would a paid model be a better analyst? After every baseline run, Claude Opus 5.5 reads the
-identical briefing and writes its own predictions to `data/research/shadow-journal.jsonl`. Nothing
-trades on them. The same scorekeeper grades both, and `python -m sandbox research compare` pairs
+identical briefing and writes its own predictions to `data/research/shadow-journal.jsonl`. Two paper
+accounts of its own (the `live-claude` service) trade them; the free model's accounts never see them. The same scorekeeper grades both, and `python -m sandbox research compare` pairs
 them run by run. The verdict waits for 120 finished paired runs, and Claude only "wins" if the
 95% confidence interval of the paired difference is above zero. Both rules were fixed before the
 trial began. It costs about $8–10 a month and is skipped, at no cost, until `ANTHROPIC_API_KEY` is

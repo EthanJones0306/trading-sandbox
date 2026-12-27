@@ -1,11 +1,12 @@
 # Running with Docker
 
-Two services share one image (`trading-sandbox:local`):
+These services share one image (`trading-sandbox:local`):
 
 | Service | What it does |
 | --- | --- |
 | `dashboard` | `python -m sandbox serve` on http://127.0.0.1:8765 (bound to localhost only), reading `./results` read-only; it writes only your paper-trade ledger in `./data/manual` |
 | `live` | `python -m sandbox live run --all`: runs every live session, writing `./data` and `./results` |
+| `live-claude` | The same runner for Claude's own paper accounts: it reads Claude's predictions and keeps its sessions in `./data/live-claude` ([claude-trial.md](claude-trial.md#claudes-paper-accounts)) |
 | `research` | `python -m sandbox research run`: the news research analyst, every 6 hours (needs LLM keys in `.env`) |
 | `polymarket` | `python -m sandbox polymarket run`: Polymarket paper bets every hour (no account needed) |
 

@@ -1610,7 +1610,7 @@ tr.clickable:hover {
 }
 .session-row {
   display: grid;
-  grid-template-columns: 84px minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 18px;
+  grid-template-columns: 104px minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 18px;
   align-items: start;
   gap: 16px;
   padding: 14px 18px;

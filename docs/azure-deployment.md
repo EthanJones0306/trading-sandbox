@@ -23,8 +23,8 @@ images built on the Mac. (Section 8 covers what automating it would look like.)
      │                                               ├─ .env (API keys)
      └── SSH tunnel (port 22) ─────────────────────▶ ├─ data/     (market db, journal, ledgers)
                                                      └─ results/  (what the dashboard shows)
-                                                     4 containers: live, research,
-                                                     polymarket, dashboard
+                                                     5 containers: live, live-claude,
+                                                     research, polymarket, dashboard
 ```
 
 The containers run exactly as they did on the laptop, with the same compose file, the same data
@@ -211,14 +211,17 @@ them to `trading-sandbox:local` there.)
 
 To update only the dashboard, build the image under its own tag, change the dashboard's `image:` line
 in the override, and run `docker compose up -d --no-deps dashboard`. The other services keep running,
-so no live history is replayed. Since 23 December 2026 the dashboard runs `trading-sandbox:plain-names`,
-which has the Research page's switch between the free model and Claude, and plain-English names for runs and agents.
+so no live history is replayed. Since 26 December 2026 the dashboard and Claude's paper accounts
+(`live-claude`) run `trading-sandbox:claude-accounts`.
+
+**Claude's paper accounts** ([claude-trial.md](claude-trial.md#claudes-paper-accounts)) run in their own service, so
+starting or updating them (`docker compose up -d --no-deps live-claude`) never replays the sessions in `live`.
 
 **Starting the Claude shadow trial** ([claude-trial.md](claude-trial.md)): deploy an image that has
 `sandbox/research/trial.py` and copy the updated `docker-compose.yml` to the server. Then add
 `ANTHROPIC_API_KEY=...` to the server's `~/trading_sandbox/.env` yourself, and run
 `docker compose up -d --force-recreate research` so the container reads it. Only the `research`
-service changes; the live sessions don't read the shadow journal, so their history is untouched.
+service changes; the sessions in `live` don't read the shadow journal, so their history is untouched.
 
 **Copying results back to the laptop:**
 ```bash
